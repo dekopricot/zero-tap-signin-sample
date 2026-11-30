@@ -59,7 +59,7 @@ paths:
       summary: パスキー／復元キーの作成オプション
       description: |
         サインイン済みユーザーに対し、`CreatePublicKeyCredentialRequest`（パスキー）または
-        `CreateRestoreCredentialRequest`（復元キー）に渡す JSON を返す。`excludeCredentials` には同ユーザーの同種キーを入れる。
+        `CreateRestoreCredentialRequest`（復元キー）に渡す JSON を返す。`excludeCredentials` はパスキーなら同ユーザーのパスキー、復元キーなら空（docs/BACKEND_REQUIREMENTS.md §2）。
       security: [ { bearerAuth: [] } ]
       requestBody:
         required: true
@@ -91,6 +91,25 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '409': { description: 同じ credential ID が別ユーザー／別種別で登録済み（code=credential_conflict）, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /v1/webauthn/restore-key:
+    get:
+      tags: [webauthn]
+      parameters: [ { $ref: '#/components/parameters/StubScenario' } ]
+      summary: この端末（セッションの deviceId）の復元キーがサーバに登録済みか
+      description: アプリはサインイン中の起動時に確認し、未登録（失効を含む）なら復元キーを作り直す。
+      security: [ { bearerAuth: [] } ]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [registered]
+                properties:
+                  registered: { type: boolean }
+                  expiresAt: { type: string, format: date-time, nullable: true }
+        '401': { $ref: '#/components/responses/Error' }
   /v1/webauthn/authentication/options:
     post:
       tags: [webauthn]
@@ -192,8 +211,23 @@ paths:
     post:
       tags: [session]
       parameters: [ { $ref: '#/components/parameters/StubScenario' } ]
-      summary: サインアウト（セッション破棄。この端末の復元キーもサーバ側で失効）
-      security: [ { bearerAuth: [] } ]
+      summary: サインアウト（この端末のセッションをすべて破棄し、この端末の復元キーもサーバ側で失効）
+      description: |
+        Bearer トークンか、本文の refreshToken のどちらかで呼ぶ。
+        - Bearer: この端末のセッションをすべて破棄し、この端末の復元キーを失効。
+        - refreshToken: オフライン中のサインアウトを後からやり直す用。そのセッションだけを破棄し（後から同じ端末で
+          サインインし直したセッションは残す）、この端末の復元キーを失効。セッションが期限切れ・回転済みでも、
+          トークンの持ち主が分かれば復元キーは失効させる。回転させないので、応答を受け取り損ねても再送できる。
+        どちらも該当が無くても 204（冪等）。
+      security: [ { bearerAuth: [] }, {} ]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refreshToken: { type: string }
       responses:
         '204': { description: OK }
         '401': { $ref: '#/components/responses/Error' }
@@ -249,6 +283,11 @@ paths:
       tags: [stub-admin]
       summary: スタブ専用。状態を初期化（シードユーザーのみ残す）
       responses: { '204': { description: OK } }
+  /stub/admin/revoke-restore-keys:
+    post:
+      tags: [stub-admin]
+      summary: スタブ専用。全ユーザーの復元キーをサーバ側で失効させる（ユーザー・パスキーは残す）。アプリの unknown_credential 処理の確認用
+      responses: { '204': { description: OK } }
 
 components:
   securitySchemes:
@@ -284,7 +323,7 @@ components:
               description: |
                 invalid_request, invalid_credentials, email_taken, unauthorized, session_expired,
                 unknown_credential, credential_conflict, verification_failed, invalid_id_token, invalid_nonce, jwks_unavailable, user_not_found,
-                account_link_required, not_implemented, server_busy, server_error
+                account_link_required, server_busy, server_error
             message: { type: string }
     User:
       type: object

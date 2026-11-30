@@ -33,8 +33,8 @@ data class StoredCredential(
     val userId: String,
     val kind: CredentialKind,
     val deviceId: String,
-    /** COSE 公開鍵（verify モードで保存）。mock では null。 */
-    val publicKey: ByteArray?,
+    /** 公開鍵などの検証用データ（verify モードの webauthn4j CredentialRecord）。mock では null。 */
+    val record: Any?,
     var signCount: Long,
     val createdAt: Instant,
     var lastUsedAt: Instant?,
@@ -63,12 +63,18 @@ class Store(private val config: StubConfig) {
     val challenges = ConcurrentHashMap<String, Challenge>()
     val sessions = ConcurrentHashMap<String, Session>()
     private val refreshIndex = ConcurrentHashMap<String, String>()
+    /**
+     * 発行したすべての refresh トークンの持ち主（ユーザー・端末）。期限切れ・回転後も残す。
+     * オフライン中のサインアウトを後から refresh トークンでやり直すとき、セッションが既に無くても
+     * その端末の復元キーを失効させられるようにする（スタブなので消さない。本番では保持期間を決める）。
+     */
+    private val refreshOwners = ConcurrentHashMap<String, Session>()
     val pushTokens = ConcurrentHashMap<String, String>()
 
     init { seed() }
 
     fun reset() {
-        users.clear(); credentials.clear(); challenges.clear(); sessions.clear(); refreshIndex.clear(); pushTokens.clear()
+        users.clear(); credentials.clear(); challenges.clear(); sessions.clear(); refreshIndex.clear(); refreshOwners.clear(); pushTokens.clear()
         seed()
     }
 
@@ -127,6 +133,7 @@ class Store(private val config: StubConfig) {
         )
         sessions[s.accessToken] = s
         refreshIndex[s.refreshToken] = s.accessToken
+        refreshOwners[s.refreshToken] = s
         return s
     }
 
@@ -159,20 +166,57 @@ class Store(private val config: StubConfig) {
     fun touchRestoreKeys(s: Session) {
         val now = Instant.now()
         val newExpiry = now.plus(config.restoreKeyTtlDays, ChronoUnit.DAYS)
-        credentials.values
-            .filter { it.userId == s.userId && it.kind == CredentialKind.RESTORE_KEY && it.isActive() }
-            // この端末で作ったキーに加え、このセッションを作った（別端末から移ってきた）復元キーも延長する
-            .filter { it.deviceId == s.deviceId || it.id == s.credentialId }
+        val keys = credentials.values.filter { it.userId == s.userId && it.kind == CredentialKind.RESTORE_KEY && it.isActive() }
+        val own = keys.filter { it.deviceId == s.deviceId }
+        // この端末のキーを延長する。まだ無い間だけ、このセッションを作った（別端末から移ってきた）キーを延長する。
+        // この端末のキーができた後も延長し続けると、元の端末が使われなくなっても移ってきたキーが失効しない。
+        (own.ifEmpty { keys.filter { it.id == s.credentialId } })
             .forEach { it.expiresAt = newExpiry; it.lastUsedAt = now }
     }
 
+    /**
+     * refresh トークンでのログアウト（オフライン中のサインアウトのやり直し）。そのセッションだけを破棄し
+     * （同じ端末で後からサインインし直したセッションは残す）、その端末の復元キーを失効させる。
+     * セッションが期限切れ・破棄済みでも、トークンの持ち主が分かれば復元キーは失効させる。
+     * 新しいセッションで作り直したキーも消えるが、アプリはサーバに登録状況を確かめて作り直す。
+     */
+    @Synchronized
+    fun revokeByRefreshToken(refreshToken: String) {
+        val s = refreshOwners[refreshToken] ?: return
+        refreshIndex.remove(refreshToken)?.let { sessions.remove(it) }
+        revokeRestoreKeysOf(s)
+        pushTokens.remove(pushKey(s.userId, s.deviceId))
+    }
+
+    /**
+     * この端末の復元キーをサーバ側でも失効させる（アプリ側も clearRestoreKey で消す）。
+     * この端末のキーがまだ無く、別端末から移ってきたキーでサインインしたセッションなら、そのキーも失効させる
+     * （このセッションで延長してきたキー。残すとバックアップの写しで勝手にサインインできてしまう）。
+     */
+    private fun revokeRestoreKeysOf(s: Session) {
+        val own = credentials.values.filter { it.userId == s.userId && it.deviceId == s.deviceId && it.kind == CredentialKind.RESTORE_KEY }
+        if (own.isEmpty()) {
+            s.credentialId?.let { id -> credentials[id]?.takeIf { it.kind == CredentialKind.RESTORE_KEY && it.userId == s.userId } }
+                ?.let { credentials.remove(it.id) }
+        } else {
+            own.forEach { credentials.remove(it.id) }
+        }
+    }
+
+    /** セッションが有効なときだけ保存する（ログアウトと同時に来た登録で、失効させたキーを復活させない）。 */
+    @Synchronized
+    fun saveCredentialIfSessionActive(c: StoredCredential, accessToken: String) {
+        findSession(accessToken) ?: throw ApiException(401, "session_expired", "セッションが無効になりました")
+        saveCredential(c)
+    }
+
+    @Synchronized
     fun revoke(s: Session) {
         // 同じユーザー・同じ端末のセッションはすべて破棄する
         sessions.values.filter { it.userId == s.userId && it.deviceId == s.deviceId }.forEach {
             sessions.remove(it.accessToken); refreshIndex.remove(it.refreshToken)
         }
-        // この端末の復元キーをサーバ側でも失効させる（アプリ側も clearCredentialState で消す）
-        credentials.values.removeIf { it.userId == s.userId && it.deviceId == s.deviceId && it.kind == CredentialKind.RESTORE_KEY }
+        revokeRestoreKeysOf(s)
         pushTokens.remove(pushKey(s.userId, s.deviceId))
     }
 

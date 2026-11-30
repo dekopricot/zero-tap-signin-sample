@@ -2,6 +2,7 @@ package io.github.dekopricot.zerotap.auth
 
 import io.github.dekopricot.zerotap.data.ApiResult
 import io.github.dekopricot.zerotap.data.AuthApi
+import io.github.dekopricot.zerotap.data.PendingLogout
 import io.github.dekopricot.zerotap.data.SessionResponse
 import io.github.dekopricot.zerotap.data.SessionStore
 import io.github.dekopricot.zerotap.data.StoredSession
@@ -22,6 +23,8 @@ class SignInCoordinatorTest {
         override fun get() = s
         override fun save(session: StoredSession) { s = session }
         override fun clear() { s = null }
+        override var pendingLogouts: List<PendingLogout> = emptyList()
+        override var restoreKeyCreatedAt: Long? = null
     }
 
     private class FakeApi : AuthApi {
@@ -38,13 +41,31 @@ class SignInCoordinatorTest {
         override suspend fun passwordSignup(email: String, password: String, deviceId: String) = signup.also { calls += "signup:$email" }
         override suspend fun google(idToken: String, nonce: String?, deviceId: String) = google.also { lastGoogle = Triple(idToken, nonce, deviceId); calls += "google" }
         override suspend fun refresh(refreshToken: String) = refresh.also { calls += "refresh:$refreshToken" }
-        override suspend fun logout(accessToken: String): ApiResult<Unit> = ApiResult.Success(Unit, 204).also { calls += "logout:$accessToken" }
+        override suspend fun logout(accessToken: String): ApiResult<Unit> = logoutResult.also { calls += "logout:$accessToken" }
         override suspend fun me(accessToken: String) = me.also { calls += "me:$accessToken" }
+
+        var regOptions: ApiResult<String> = ApiResult.Success("{\"challenge\":\"reg\"}", 200)
+        var regVerify: ApiResult<Unit> = ApiResult.Success(Unit, 201)
+        var authOptions: ApiResult<String> = ApiResult.Success("{\"challenge\":\"auth\"}", 200)
+        var authVerify: ApiResult<SessionResponse> = ApiResult.Failure(404, "unknown_credential", "")
+        override suspend fun registrationOptions(accessToken: String, kind: String, deviceId: String) =
+            regOptions.also { calls += "regOptions:$kind:$deviceId" }
+        override suspend fun registrationVerify(accessToken: String, kind: String, deviceId: String, registrationResponseJson: String) =
+            regVerify.also { calls += "regVerify:$registrationResponseJson" }
+        var registered: ApiResult<Boolean> = ApiResult.Success(false, 200)
+        var logoutResult: ApiResult<Unit> = ApiResult.Success(Unit, 204)
+        var logoutRt: ApiResult<Unit> = ApiResult.Success(Unit, 204)
+        override suspend fun logoutWithRefreshToken(refreshToken: String) = logoutRt.also { calls += "logoutRt:$refreshToken" }
+        override suspend fun restoreKeyRegistered(accessToken: String) = registered.also { calls += "restoreStatus" }
+        override suspend fun authenticationOptions(kind: String?) = authOptions.also { calls += "authOptions:$kind" }
+        override suspend fun authenticationVerify(authenticationResponseJson: String, deviceId: String, kind: String?) =
+            authVerify.also { calls += "authVerify:$authenticationResponseJson:$deviceId" }
     }
 
     private class FakeCc(
         var silent: CredentialResult = CredentialResult.None,
         var button: CredentialResult = CredentialResult.Cancelled,
+        var restore: CredentialResult = CredentialResult.None,
     ) : CredentialClient {
         var cleared = 0
         val saved = mutableListOf<Pair<String, String>>()
@@ -54,12 +75,20 @@ class SignInCoordinatorTest {
         override suspend fun signInWithGoogleButton(nonce: String, googleWebClientId: String) = button
         override suspend fun savePassword(id: String, password: String) { saved += id to password }
         override suspend fun clearState() { cleared++ }
+
+        var created: String? = "reg-response"
+        var restoreCleared = 0
+        val createRequests = mutableListOf<String>()
+        override suspend fun createRestoreKey(requestJson: String) = created.also { createRequests += requestJson }
+        override suspend fun getRestoreKey(requestJson: String) = restore
+        override suspend fun clearRestoreKey() { restoreCleared++ }
     }
 
     private val api = FakeApi()
     private val store = MemStore()
+    private var clock = 1_000L
     private fun coordinator(clientId: String? = "web-client") =
-        SignInCoordinator(api, store, deviceId = { "dev-1" }, googleWebClientId = clientId)
+        SignInCoordinator(api, store, deviceId = { "dev-1" }, googleWebClientId = clientId, now = { clock })
 
     @Test fun `no session and no credential shows sign-in screen silently`() = runTest {
         val s = coordinator().start(FakeCc())
@@ -81,7 +110,7 @@ class SignInCoordinatorTest {
         val cc = FakeCc(silent = CredentialResult.Password("demo@example.com", "password"))
         assertTrue(coordinator().start(cc) is AuthState.SignedIn)
         assertTrue(cc.saved.isEmpty())
-        assertEquals(listOf("nonce", "login:demo@example.com:dev-1"), api.calls)
+        assertEquals(listOf("authOptions:restore_key", "nonce", "login:demo@example.com:dev-1"), api.calls)
     }
 
     @Test fun `google is not queried when client id is not configured`() = runTest {
@@ -234,5 +263,165 @@ class SignInCoordinatorTest {
         assertTrue("logout:at" in api.calls)
         assertNull(store.s)
         assertEquals(1, cc.cleared)
+    }
+
+    // ---- 復元キー（M5） ----
+
+    @Test fun `restore key signs in with zero ui before auto-select`() = runTest {
+        api.authVerify = ApiResult.Success(session("restore_key"), 200)
+        val cc = FakeCc(restore = CredentialResult.RestoreKey("assertion"), silent = CredentialResult.GoogleIdToken("unused"))
+        val s = coordinator().start(cc) as AuthState.SignedIn
+        assertEquals("restore_key", s.method)
+        assertEquals(listOf("authOptions:restore_key", "authVerify:assertion:dev-1"), api.calls)
+        assertNull(cc.silentNonce) // 自動選択までは進まない
+    }
+
+    @Test fun `unknown restore key is deleted and auto-select continues`() = runTest {
+        api.google = ApiResult.Success(session("google"), 200)
+        val cc = FakeCc(restore = CredentialResult.RestoreKey("stale"), silent = CredentialResult.GoogleIdToken("id"))
+        assertTrue(coordinator().start(cc) is AuthState.SignedIn)
+        assertEquals(1, cc.restoreCleared)
+    }
+
+    @Test fun `temporary restore failure keeps the key`() = runTest {
+        api.authVerify = ApiResult.Failure(503, "server_busy", "")
+        val cc = FakeCc(restore = CredentialResult.RestoreKey("a"))
+        assertEquals(AuthState.SignedOut(null), coordinator().start(cc))
+        assertEquals(0, cc.restoreCleared)
+    }
+
+    @Test fun `restore key is created when the server has none for this device`() = runTest {
+        api.login = ApiResult.Success(session("password"), 200)
+        store.restoreKeyCreatedAt = 1_000L // 作成済みのつもりでもサーバに無ければ作る
+        val c = coordinator()
+        val cc = FakeCc()
+        val s = c.signInWithPassword("demo@example.com", "pw")
+        c.ensureRestoreKey(cc, s)
+        assertEquals(listOf("{\"challenge\":\"reg\"}"), cc.createRequests)
+        assertTrue(api.calls.containsAll(listOf("restoreStatus", "regOptions:restore_key:dev-1", "regVerify:reg-response")))
+    }
+
+    @Test fun `restore key is not recreated while the server has it`() = runTest {
+        store.s = StoredSession("at", "rt", user, "password")
+        store.restoreKeyCreatedAt = 1_000L
+        api.registered = ApiResult.Success(true, 200)
+        val cc = FakeCc()
+        coordinator().ensureRestoreKey(cc, AuthState.SignedIn(user, "password"))
+        assertTrue(cc.createRequests.isEmpty())
+        // サーバ側で失効したら作り直す
+        api.registered = ApiResult.Success(false, 200)
+        coordinator().ensureRestoreKey(cc, AuthState.SignedIn(user, "password"))
+        assertEquals(1, cc.createRequests.size)
+    }
+
+    @Test fun `restore key is recreated periodically in case the device lost it`() = runTest {
+        store.s = StoredSession("at", "rt", user, "password")
+        store.restoreKeyCreatedAt = 1_000L
+        api.registered = ApiResult.Success(true, 200)
+        val cc = FakeCc()
+        clock = 1_000L + SignInCoordinator.RESTORE_KEY_REFRESH_MILLIS - 1
+        coordinator().ensureRestoreKey(cc, AuthState.SignedIn(user, "password"))
+        assertTrue(cc.createRequests.isEmpty())
+        clock = 1_000L + SignInCoordinator.RESTORE_KEY_REFRESH_MILLIS
+        coordinator().ensureRestoreKey(cc, AuthState.SignedIn(user, "password"))
+        assertEquals(1, cc.createRequests.size)
+        assertEquals(clock, store.restoreKeyCreatedAt)
+    }
+
+    @Test fun `restore key is left alone when the status cannot be checked`() = runTest {
+        store.s = StoredSession("at", "rt", user, "password")
+        store.restoreKeyCreatedAt = 1_000L
+        api.registered = ApiResult.NetworkError(IOException())
+        val cc = FakeCc()
+        coordinator().ensureRestoreKey(cc, AuthState.SignedIn(user, "password"))
+        assertTrue(cc.createRequests.isEmpty())
+        coordinator().ensureRestoreKey(cc, AuthState.SignedOut())
+        assertTrue(cc.createRequests.isEmpty())
+    }
+
+    @Test fun `sign-out deletes the restore key`() = runTest {
+        store.s = StoredSession("at", "rt", user, "password")
+        val cc = FakeCc()
+        coordinator().signOut(cc)
+        assertEquals(1, cc.restoreCleared)
+        assertTrue(store.pendingLogouts.isEmpty())
+    }
+
+    @Test fun `offline sign-out is finished with the refresh token on next launch`() = runTest {
+        store.s = StoredSession("at", "rt", user, "password")
+        api.logoutResult = ApiResult.NetworkError(IOException())
+        val c = coordinator()
+        c.signOut(FakeCc())
+        assertEquals(listOf(PendingLogout("u1", "rt")), store.pendingLogouts)
+
+        // まだオフライン・5xx なら残す
+        api.logoutRt = ApiResult.NetworkError(IOException())
+        c.retryPendingLogouts()
+        api.logoutRt = ApiResult.Failure(503, "server_busy", "")
+        c.retryPendingLogouts()
+        assertEquals(listOf(PendingLogout("u1", "rt")), store.pendingLogouts)
+
+        // 届いたら消す（refresh はしない）
+        api.logoutRt = ApiResult.Success(Unit, 204)
+        api.calls.clear()
+        c.retryPendingLogouts()
+        assertTrue("logoutRt:rt" in api.calls)
+        assertTrue(api.calls.none { it.startsWith("refresh") })
+        assertTrue(store.pendingLogouts.isEmpty())
+    }
+
+    @Test fun `pending logouts of several users are all kept and retried`() = runTest {
+        api.logoutResult = ApiResult.NetworkError(IOException())
+        store.s = StoredSession("at-a", "rt-a", user.copy(id = "a"), "password")
+        coordinator().signOut(FakeCc())
+        store.s = StoredSession("at-b", "rt-b", user.copy(id = "b"), "password")
+        coordinator().signOut(FakeCc())
+        assertEquals(listOf(PendingLogout("a", "rt-a"), PendingLogout("b", "rt-b")), store.pendingLogouts)
+        coordinator().retryPendingLogouts()
+        assertTrue(api.calls.containsAll(listOf("logoutRt:rt-a", "logoutRt:rt-b")))
+        assertTrue(store.pendingLogouts.isEmpty())
+    }
+
+    @Test fun `sign-in does not wait for pending logouts and same-user entries are all kept`() = runTest {
+        api.logoutResult = ApiResult.NetworkError(IOException())
+        store.s = StoredSession("at1", "rt1", user, "password")
+        coordinator().signOut(FakeCc())
+        store.s = StoredSession("at2", "rt2", user, "password")
+        coordinator().signOut(FakeCc())
+        assertEquals(listOf(PendingLogout("u1", "rt1"), PendingLogout("u1", "rt2")), store.pendingLogouts)
+        api.calls.clear()
+        api.login = ApiResult.Success(session("password"), 200)
+        coordinator().signInWithPassword("demo@example.com", "pw")
+        assertEquals(listOf("login:demo@example.com:dev-1"), api.calls)
+    }
+
+    @Test fun `restore key is recreated after sign-out even if the server still lists it`() = runTest {
+        store.s = StoredSession("at", "rt", user, "password")
+        api.logoutResult = ApiResult.NetworkError(IOException())
+        val c = coordinator()
+        val cc = FakeCc()
+        c.signOut(cc)
+        assertNull(store.restoreKeyCreatedAt)
+        api.login = ApiResult.Success(session("password"), 200)
+        api.registered = ApiResult.Success(true, 200)
+        val s = c.signInWithPassword("demo@example.com", "pw")
+        c.ensureRestoreKey(cc, s)
+        assertEquals(1, cc.createRequests.size)
+        assertEquals(1_000L, store.restoreKeyCreatedAt)
+    }
+
+    @Test fun `restore key failing verification is kept but unknown one is deleted`() = runTest {
+        api.authVerify = ApiResult.Failure(400, "verification_failed", "origin")
+        val cc = FakeCc(restore = CredentialResult.RestoreKey("a"))
+        coordinator().start(cc)
+        assertEquals(0, cc.restoreCleared)
+    }
+
+    @Test fun `unexpected restore error falls through to auto-select`() = runTest {
+        api.google = ApiResult.Success(session("google"), 200)
+        val cc = object : CredentialClient by FakeCc(silent = CredentialResult.GoogleIdToken("id")) {
+            override suspend fun getRestoreKey(requestJson: String): CredentialResult = throw IllegalArgumentException("bad json")
+        }
+        assertTrue(coordinator().start(cc) is AuthState.SignedIn)
     }
 }

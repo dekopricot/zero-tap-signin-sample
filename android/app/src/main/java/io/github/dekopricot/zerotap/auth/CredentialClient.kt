@@ -4,6 +4,8 @@ package io.github.dekopricot.zerotap.auth
 sealed interface CredentialResult {
     data class Password(val id: String, val password: String) : CredentialResult
     data class GoogleIdToken(val idToken: String) : CredentialResult
+    /** 復元キーでのアサーション（WebAuthn の authenticationResponseJson）。 */
+    data class RestoreKey(val authenticationResponseJson: String) : CredentialResult
     /** 該当する資格情報がない（NoCredentialException）。サインイン画面を出す。 */
     data object None : CredentialResult
     /** ユーザーがキャンセルした。 */
@@ -37,4 +39,19 @@ interface CredentialClient {
 
     /** サインアウト時。autoSelect による再サインインのループを防ぐ。 */
     suspend fun clearState()
+
+    /**
+     * 復元キー（Restore Credentials）を作る。UI は出ない。requestJson はサーバの登録オプション。
+     * 成功したら registrationResponseJson、作れなければ null（非対応端末等。サインイン自体は続ける）。
+     */
+    suspend fun createRestoreKey(requestJson: String): String?
+
+    /**
+     * 復元キーでのサインイン（UI なし）。新端末・再インストール後の初回起動で使う。
+     * 結果は RestoreKey / None（キーなし）/ Unavailable / Error。
+     */
+    suspend fun getRestoreKey(requestJson: String): CredentialResult
+
+    /** この端末の復元キーを消す（サインアウト時、サーバが unknown_credential を返したとき）。 */
+    suspend fun clearRestoreKey()
 }

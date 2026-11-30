@@ -80,7 +80,7 @@
 | モード | 内容 | 用途 |
 |---|---|---|
 | `mock`（既定） | 署名検証をスキップ（challenge の使い捨てチェックは行う）。シードユーザー `demo@example.com` | UI 開発・CI |
-| `verify` | WebAuthn 署名・Google ID トークンを本当に検証（M3 で実装。現状は 501 を返す） | 実機での E2E 確認 |
+| `verify` | WebAuthn 署名（webauthn4j）・Google ID トークンを本当に検証 | 実機での E2E 確認 |
 | シナリオ注入 | ヘッダ `X-Stub-Scenario` で失敗を再現（`expired_session`, `unknown_credential`, `user_not_found`, `account_link_required`, `server_error`, `slow`） | 異常系の画面・リトライ確認 |
 
 ### 3.3 エンドポイント（＝バックエンドへの要求仕様の叩き台）
@@ -98,7 +98,7 @@
 **WebAuthn（パスキー／復元キー共通）**
 | Method | Path | 認証 | 説明 |
 |---|---|---|---|
-| POST | `/v1/webauthn/registration/options` | 要 | 作成オプション返却。body `{ "kind": "passkey" \| "restore_key", "deviceId": "..." }`。`excludeCredentials` はパスキーなら同ユーザーの全パスキー、復元キーならこの端末のキーのみ |
+| POST | `/v1/webauthn/registration/options` | 要 | 作成オプション返却。body `{ "kind": "passkey" \| "restore_key", "deviceId": "..." }`。`excludeCredentials` はパスキーなら同ユーザーの全パスキー、復元キーなら空 |
 | POST | `/v1/webauthn/registration/verify` | 要 | `registrationResponseJson` を検証し公開鍵保存（`kind` フラグ付き） |
 | POST | `/v1/webauthn/authentication/options` | 不要 | 認証オプション（`allowCredentials: []`、`userVerification: preferred`） |
 | POST | `/v1/webauthn/authentication/verify` | 不要 | アサーション検証 → セッション発行。`kind=restore_key` なら `uv=false` 許容 |
@@ -150,9 +150,9 @@
 | M1 | API 契約ドラフト | `api/openapi.yaml` と `docs/BACKEND_REQUIREMENTS.md` | ✅ |
 | M2 | スタブサーバ（mock モード） | 全エンドポイントが動作、シナリオ注入可、テスト通過 | ✅ |
 | M3a | スタブ verify モード: Google ID トークン実検証 | 本物の ID トークンで 200/201、偽造で 401 | ✅（単体テスト。実トークンでの確認は Google Cloud の OAuth クライアント作成後） |
-| M3b | スタブ verify モード: WebAuthn 実検証＋ assetlinks 配信 | rpId ドメイン確保（§3.1.1）、実機の復元キー／パスキーで検証成功 | |
+| M3b | スタブ verify モード: WebAuthn 実検証＋ assetlinks 配信 | rpId ドメイン確保（§3.1.1）、実機の復元キー／パスキーで検証成功 | 🟡 実装・単体テスト済み（ソフトウェア認証器の署名で検証）。rpId は Firebase Hosting にデプロイ済み。実機確認待ち |
 | M4 | アプリ: メール＋パスワード、Sign in with Google（自動選択）、セッション管理 | 認可済みアカウントで操作なしサインイン、サインアウトでループしない | 🟡 実装・ビルド・単体テスト済み。実機確認待ち |
-| M5 | アプリ: Restore Credentials | 再インストール／端末移行後に UI なしでサインイン（D2D とクラウド両方確認） | |
+| M5 | アプリ: Restore Credentials | 再インストール／端末移行後に UI なしでサインイン（D2D とクラウド両方確認） | 🟡 作成・復元・削除を実装、単体テスト済み。実機確認待ち。BackupAgent（onRestoreFinished）は未実装で、初回起動時の試行のみ |
 | M6 | アプリ: パスキー（任意） | 作成・1 タップサインイン | |
 | M7 | 異常系・計測 | シナリオ全種で期待画面、KPI ログ送信 | |
 | M8 | 本番バックエンドへの切替 | 契約差分の解消、ステージングで E2E | |

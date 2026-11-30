@@ -13,6 +13,7 @@ import io.ktor.server.plugins.calllogging.CallLogging
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.receive
+import io.ktor.server.request.receiveText
 import io.ktor.server.response.respond
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
@@ -36,7 +37,7 @@ fun main() {
 fun Application.module(
     config: StubConfig = StubConfig.fromEnv(),
     store: Store = Store(config),
-    webAuthn: WebAuthnVerifier = if (config.webAuthnMode == Mode.MOCK) MockWebAuthnVerifier() else NotImplementedWebAuthnVerifier(),
+    webAuthn: WebAuthnVerifier = if (config.webAuthnMode == Mode.MOCK) MockWebAuthnVerifier() else RealWebAuthnVerifier(config),
     google: GoogleIdTokenVerifier = if (config.googleMode == Mode.MOCK) MockGoogleIdTokenVerifier() else RealGoogleIdTokenVerifier(config),
 ) {
     install(ContentNegotiation) { json(lenientJson) }
@@ -176,11 +177,14 @@ fun Application.module(
                             pubKeyCredParams = listOf(PubKeyCredParam(alg = -7), PubKeyCredParam(alg = -257)),
                             timeout = 60_000,
                             attestation = "none",
-                            // 復元キーは他端末のキー（バックアップで今の端末に移ってきたものを含む）を除外すると
-                            // この端末用の新しいキーを作れなくなるため、この端末のキーだけを除外する。
-                            excludeCredentials = store.credentialsOf(u.id, req.kind)
-                                .filter { req.kind == CredentialKind.PASSKEY || it.deviceId == s.deviceId }
-                                .map { CredentialDescriptor(it.id) },
+                            // 復元キーは何も除外しない。アプリごとに 1 つで作成すると置き換わり、サーバも同じ deviceId なら置き換える。
+                            // 他端末のキー（バックアップで移ってきたもの）を除外すると新端末が自分用のキーを作れず、
+                            // この端末のキーを除外すると登録応答を受け取り損ねたときに作り直せなくなる。
+                            excludeCredentials = if (req.kind == CredentialKind.PASSKEY) {
+                                store.credentialsOf(u.id, req.kind).map { CredentialDescriptor(it.id) }
+                            } else {
+                                emptyList()
+                            },
                             authenticatorSelection = AuthenticatorSelection("required", true, "required"),
                         )
                     )
@@ -189,16 +193,26 @@ fun Application.module(
                     val s = call.requireSession()
                     val req = call.receive<RegistrationVerifyRequest>()
                     requireSameDevice(s, req.deviceId)
-                    val v = webAuthn.verifyRegistration(req.registrationResponseJson, null, req.kind)
-                    checkChallenge(v.challenge, "registration:${req.kind}", s.userId)
+                    // challenge を先に消費してから署名を検証する（失敗しても同じ challenge は再利用させない）
+                    val challenge = webAuthn.challengeOf(req.registrationResponseJson)
+                    checkChallenge(challenge, "registration:${req.kind}", s.userId)
+                    val v = webAuthn.verifyRegistration(req.registrationResponseJson, challenge, req.kind)
                     val now = Instant.now()
                     val cred = StoredCredential(
                         id = v.credentialId, userId = s.userId, kind = req.kind, deviceId = req.deviceId,
-                        publicKey = v.publicKey, signCount = v.signCount, createdAt = now, lastUsedAt = null,
+                        record = v.record, signCount = v.signCount, createdAt = now, lastUsedAt = null,
                         expiresAt = if (req.kind == CredentialKind.RESTORE_KEY) now.plus(config.restoreKeyTtlDays, ChronoUnit.DAYS) else null,
                     )
-                    store.saveCredential(cred)
+                    // 検証中にログアウトされていたら保存しない（ログアウトと排他にして、失効させたキーを復活させない）
+                    store.saveCredentialIfSessionActive(cred, s.accessToken)
                     call.respond(HttpStatusCode.Created, CredentialInfo(cred.id, cred.kind, cred.deviceId, cred.createdAt.toString()))
+                }
+                // この端末（セッションの deviceId）の復元キーがサーバに登録済みか。アプリはサインイン中もこれで確かめ、
+                // 失効していれば作り直す（端末のフラグだけを信じると、サーバ側の失効に気づけない）。
+                get("/restore-key") {
+                    val s = call.requireSession()
+                    val key = store.credentialsOf(s.userId, CredentialKind.RESTORE_KEY).firstOrNull { it.deviceId == s.deviceId }
+                    call.respond(RestoreKeyStatus(key != null, key?.expiresAt?.toString()))
                 }
                 post("/authentication/options") {
                     // 未認証で呼べる（新端末はユーザーを知らない）。本文は任意なので読まない。
@@ -233,7 +247,23 @@ fun Application.module(
                 call.respond(sessionResponse(s))
             }
             post("/auth/logout") {
-                store.revoke(call.requireSession())
+                // Authorization があればそのセッション。無ければ本文の refreshToken（アクセストークンが切れた後や、
+                // オフライン中のサインアウトを後からやり直すとき用。refresh と違ってトークンを回転させない）。
+                // 該当するセッションが無くても 204（何度送ってもよい）。
+                if (call.request.headers["Authorization"] != null) {
+                    store.revoke(call.requireSession())
+                } else {
+                    val text = call.receiveText()
+                    if (text.isBlank()) throw ApiException(401, "unauthorized", "Authorization ヘッダか本文の refreshToken が必要です")
+                    val req = try {
+                        lenientJson.decodeFromString<LogoutRequest>(text)
+                    } catch (e: kotlinx.serialization.SerializationException) {
+                        throw ApiException(400, "invalid_request", "本文は {\"refreshToken\": \"...\"} の形式です")
+                    } catch (e: IllegalArgumentException) {
+                        throw ApiException(400, "invalid_request", "本文は {\"refreshToken\": \"...\"} の形式です")
+                    }
+                    store.revokeByRefreshToken(req.refreshToken)
+                }
                 call.respond(HttpStatusCode.NoContent)
             }
             get("/me") {
@@ -280,6 +310,11 @@ fun Application.module(
             }
             post("/reset") {
                 store.reset()
+                call.respond(HttpStatusCode.NoContent)
+            }
+            // 復元キーだけをサーバ側で失効させる（TTL 切れ・他端末からのサインアウト等の再現。ユーザーは残す）
+            post("/revoke-restore-keys") {
+                store.credentials.values.removeIf { it.kind == CredentialKind.RESTORE_KEY }
                 call.respond(HttpStatusCode.NoContent)
             }
         }

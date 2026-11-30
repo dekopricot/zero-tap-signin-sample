@@ -19,9 +19,11 @@ dependencies {
     implementation("io.ktor:ktor-serialization-kotlinx-json:$ktorVersion")
     implementation("ch.qos.logback:logback-classic:1.5.18")
     implementation("com.nimbusds:nimbus-jose-jwt:10.11")
+    implementation("com.webauthn4j:webauthn4j-core:0.32.0.RELEASE")
 
     testImplementation("io.ktor:ktor-server-test-host:$ktorVersion")
     testImplementation(kotlin("test"))
+    testImplementation("com.webauthn4j:webauthn4j-test:0.32.0.RELEASE")
 }
 
 kotlin { jvmToolchain(21) }

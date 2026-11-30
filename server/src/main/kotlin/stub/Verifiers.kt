@@ -2,13 +2,15 @@ package stub
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 val lenientJson = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
 
 /** registrationResponseJson を検証した結果。 */
-data class VerifiedRegistration(val credentialId: String, val publicKey: ByteArray?, val signCount: Long, val challenge: String?)
+/** record: verify モードの公開鍵などの検証用データ（webauthn4j の CredentialRecord）。mock では null。 */
+data class VerifiedRegistration(val credentialId: String, val record: Any?, val signCount: Long, val challenge: String?)
 
 /** authenticationResponseJson を検証する前に取り出す値。 */
 data class ParsedAssertion(val credentialId: String, val userHandle: String?, val challenge: String?)
@@ -16,6 +18,9 @@ data class ParsedAssertion(val credentialId: String, val userHandle: String?, va
 data class GoogleIdentity(val sub: String, val email: String, val name: String?)
 
 interface WebAuthnVerifier {
+    /** response.clientDataJSON の challenge（署名検証前の値）。サーバ発行の challenge を引き当てるのに使う。 */
+    fun challengeOf(responseJson: String): String?
+    /** expectedChallenge: サーバが発行し、消費済みの challenge（mock では null のことがある）。 */
     fun verifyRegistration(responseJson: String, expectedChallenge: String?, kind: CredentialKind): VerifiedRegistration
     fun parseAssertion(responseJson: String): ParsedAssertion
     /** 署名検証。復元キーでは UV=false を許容すること。成功時は新しい signCount。 */
@@ -34,6 +39,8 @@ class MockWebAuthnVerifier : WebAuthnVerifier {
         return VerifiedRegistration(id, null, 0, clientDataChallenge(obj))
     }
 
+    override fun challengeOf(responseJson: String): String? = clientDataChallenge(parse(responseJson))
+
     override fun parseAssertion(responseJson: String): ParsedAssertion {
         val obj = parse(responseJson)
         val id = obj.str("id") ?: obj.str("rawId") ?: throw ApiException(400, "invalid_request", "authenticationResponseJson に id がありません")
@@ -50,7 +57,8 @@ class MockWebAuthnVerifier : WebAuthnVerifier {
         throw ApiException(400, "invalid_request", "JSON を解析できません")
     }
 
-    private fun JsonObject.str(k: String) = (this[k])?.jsonPrimitive?.content
+    /** 文字列以外（オブジェクト・配列・null）は null。例外にして 500 にしない。 */
+    private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
     /** response.clientDataJSON（Base64URL）から challenge を取り出す。無ければ null。 */
     private fun clientDataChallenge(obj: JsonObject): String? = try {
@@ -80,12 +88,4 @@ class MockGoogleIdTokenVerifier : GoogleIdTokenVerifier {
         val email = payload["email"]?.jsonPrimitive?.content ?: "$sub@google.example"
         return GoogleIdentity(sub, email, payload["name"]?.jsonPrimitive?.content)
     }
-}
-
-/** WebAuthn の verify モード（M3b で webauthn4j を使って実装予定）。 */
-class NotImplementedWebAuthnVerifier : WebAuthnVerifier {
-    private fun ni(): Nothing = throw ApiException(501, "not_implemented", "verify モードの WebAuthn 検証は M3b で実装予定です")
-    override fun verifyRegistration(responseJson: String, expectedChallenge: String?, kind: CredentialKind) = ni()
-    override fun parseAssertion(responseJson: String) = ni()
-    override fun verifyAssertion(responseJson: String, credential: StoredCredential, expectedChallenge: String) = ni()
 }

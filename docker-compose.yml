@@ -3,9 +3,8 @@ services:
     build: ./server
     ports: ["8080:8080"]
     environment:
-      STUB_MODE: mock
-      # Google の ID トークンは実検証する（WebAuthn は mock のまま）。Web クライアント ID は開発用の既定値を使う。
-      GOOGLE_MODE: verify
+      # Google の ID トークンも WebAuthn（復元キー・パスキー）も実検証する。Web クライアント ID は開発用の既定値を使う。
+      STUB_MODE: verify
       # GOOGLE_WEB_CLIENT_ID: "xxxx.apps.googleusercontent.com"
       RP_ID: zero-tap-signin-check.web.app
       ANDROID_PACKAGE_NAME: io.github.dekopricot.zerotap

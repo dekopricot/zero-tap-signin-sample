@@ -196,6 +196,27 @@ class StubServerTest {
         assertTrue(java.time.Instant.parse(after) > java.time.Instant.parse(before), "認証付き API の利用で延長される: $before -> $after")
     }
 
+    @Test fun `migrated restore key is extended only until the new device has its own`() = stub {
+        registerRestoreKey(loginDemo("dev-old"), "rk-old", "dev-old")
+        val expiry = { id: String -> suspend {
+            client.get("/stub/admin/state").json()["credentials"]!!.jsonArray.map { it.jsonObject }.first { it.s("id") == id }.s("expiresAt")
+        } }
+        // 新端末が rk-old でサインイン
+        val ch = postJson("/v1/webauthn/authentication/options", "").json().s("challenge")
+        val newToken = postJson("/v1/webauthn/authentication/verify", """{"authenticationResponseJson":${quoted(fakeCredentialJson("rk-old", ch))},"deviceId":"dev-new"}""").json().s("accessToken")
+        val t1 = expiry("rk-old")()
+        Thread.sleep(5)
+        client.get("/v1/me") { header("Authorization", "Bearer $newToken") }
+        val t2 = expiry("rk-old")()
+        assertTrue(java.time.Instant.parse(t2) > java.time.Instant.parse(t1), "自分のキーが無い間は延長: $t1 -> $t2")
+        // 新端末が自分のキーを作った後は、移ってきたキーを延長しない
+        registerRestoreKey(newToken, "rk-new", "dev-new")
+        val t3 = expiry("rk-old")()
+        Thread.sleep(5)
+        client.get("/v1/me") { header("Authorization", "Bearer $newToken") }
+        assertEquals(t3, expiry("rk-old")())
+    }
+
     @Test fun `registration deviceId must match the session device`() = stub {
         val token = loginDemo("install-1")
         val r = postJson("/v1/webauthn/registration/options", """{"kind":"restore_key","deviceId":"install-2"}""", token)
@@ -218,11 +239,15 @@ class StubServerTest {
         assertEquals(2, opts["excludeCredentials"]!!.jsonArray.size)
     }
 
-    @Test fun `restore key options exclude only this device's keys`() = stub {
-        registerRestoreKey(loginDemo("dev-old"), "rk-old", "dev-old")
-        val newToken = loginDemo("dev-new")
-        val opts = postJson("/v1/webauthn/registration/options", """{"kind":"restore_key","deviceId":"dev-new"}""", newToken).json()
-        assertEquals(0, opts["excludeCredentials"]!!.jsonArray.size)
+    @Test fun `restore key options exclude nothing and status reports this device's key`() = stub {
+        val oldToken = loginDemo("dev-old")
+        registerRestoreKey(oldToken, "rk-old", "dev-old")
+        // 同じ端末でも除外しない（登録応答を受け取り損ねても作り直せる）
+        val again = postJson("/v1/webauthn/registration/options", """{"kind":"restore_key","deviceId":"dev-old"}""", oldToken).json()
+        assertEquals(0, again["excludeCredentials"]!!.jsonArray.size)
+        val status = { t: String -> suspend { client.get("/v1/webauthn/restore-key") { header("Authorization", "Bearer $t") }.json()["registered"]!!.jsonPrimitive.content } }
+        assertEquals("true", status(oldToken)())
+        assertEquals("false", status(loginDemo("dev-new"))())
     }
 
     @Test fun `push token requires valid device and is removed on logout`() = stub {
@@ -260,5 +285,48 @@ class StubServerTest {
     @Test fun `assetlinks lists package and fingerprints`() = stub {
         val body = client.get("/.well-known/assetlinks.json").bodyAsText()
         assertTrue(body.contains("get_login_creds") && body.contains("io.github.dekopricot.zerotap") && body.contains("AA:BB"))
+    }
+
+    @Test fun `fingerprints from env are normalized for assetlinks`() {
+        val cfg = StubConfig.fromEnv(mapOf("ANDROID_CERT_SHA256" to StubConfig.DEBUG_KEYSTORE_SHA256.replace(":", "").lowercase()))
+        assertEquals(listOf(StubConfig.DEBUG_KEYSTORE_SHA256), cfg.androidCertFingerprints)
+        kotlin.test.assertFailsWith<IllegalArgumentException> { StubConfig.fromEnv(mapOf("ANDROID_CERT_SHA256" to "AA:BB")) }
+    }
+
+    @Test fun `logout by refresh token is idempotent and revokes the device restore key`() = stub {
+        val login = postJson("/v1/auth/password/login", """{"email":"${Store.SEED_EMAIL}","password":"${Store.SEED_PASSWORD}","deviceId":"dev-r"}""").json()
+        registerRestoreKey(login.s("accessToken"), "rk-r", "dev-r")
+        val body = """{"refreshToken":"${login.s("refreshToken")}"}"""
+        assertEquals(HttpStatusCode.NoContent, postJson("/v1/auth/logout", body).status)
+        assertEquals(HttpStatusCode.NoContent, postJson("/v1/auth/logout", body).status) // 2 回目も 204
+        assertEquals(0, client.get("/stub/admin/state").json()["credentials"]!!.jsonArray.size)
+        assertEquals(HttpStatusCode.Unauthorized, client.get("/v1/me") { header("Authorization", "Bearer ${login.s("accessToken")}") }.status)
+        assertEquals(HttpStatusCode.Unauthorized, postJson("/v1/auth/logout", "").status)
+    }
+
+    @Test fun `refresh token logout revokes only that session but the device restore key even after expiry`() = stub {
+        val old = postJson("/v1/auth/password/login", """{"email":"${Store.SEED_EMAIL}","password":"${Store.SEED_PASSWORD}","deviceId":"dev-q"}""").json()
+        registerRestoreKey(old.s("accessToken"), "rk-q", "dev-q")
+        // 回転済み（＝古い）トークンでも持ち主は分かる
+        val rotated = postJson("/v1/auth/refresh", """{"refreshToken":"${old.s("refreshToken")}"}""").json()
+        val fresh = loginDemo("dev-q") // 同じ端末でサインインし直した新しいセッション
+        assertEquals(HttpStatusCode.NoContent, postJson("/v1/auth/logout", """{"refreshToken":"${old.s("refreshToken")}"}""").status)
+        assertEquals(0, client.get("/stub/admin/state").json()["credentials"]!!.jsonArray.size)
+        assertEquals(HttpStatusCode.OK, client.get("/v1/me") { header("Authorization", "Bearer $fresh") }.status) // 新しいセッションは残る
+        assertEquals(HttpStatusCode.OK, client.get("/v1/me") { header("Authorization", "Bearer ${rotated.s("accessToken")}") }.status)
+    }
+
+    @Test fun `logout on a device that used a migrated key revokes that key when it has none of its own`() = stub {
+        registerRestoreKey(loginDemo("dev-a"), "rk-a", "dev-a")
+        val ch = postJson("/v1/webauthn/authentication/options", "").json().s("challenge")
+        val b = postJson("/v1/webauthn/authentication/verify", """{"authenticationResponseJson":${quoted(fakeCredentialJson("rk-a", ch))},"deviceId":"dev-b"}""").json()
+        assertEquals(HttpStatusCode.NoContent, postJson("/v1/auth/logout", "", token = b.s("accessToken")).status)
+        assertEquals(0, client.get("/stub/admin/state").json()["credentials"]!!.jsonArray.size)
+    }
+
+    @Test fun `malformed logout body is a bad request and empty fingerprint list is rejected`() = stub {
+        assertEquals(HttpStatusCode.BadRequest, postJson("/v1/auth/logout", """{"refreshToken":123}""").status)
+        assertEquals(HttpStatusCode.BadRequest, postJson("/v1/auth/logout", """{"refresh""").status)
+        kotlin.test.assertFailsWith<IllegalArgumentException> { StubConfig.fromEnv(mapOf("ANDROID_CERT_SHA256" to " , ")) }
     }
 }

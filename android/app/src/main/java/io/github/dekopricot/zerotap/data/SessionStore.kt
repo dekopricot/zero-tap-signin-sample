@@ -10,6 +10,10 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
 
+/** サーバに届かなかったログアウト。userId は新しくサインインしたユーザーと同じかの判定に使う。 */
+@Serializable
+data class PendingLogout(val userId: String, val refreshToken: String)
+
 @Serializable
 data class StoredSession(
     val accessToken: String,
@@ -22,6 +26,19 @@ interface SessionStore {
     fun get(): StoredSession?
     fun save(session: StoredSession)
     fun clear()
+
+    /**
+     * サーバに届かなかったログアウト。起動時に裏で refresh トークンでやり直し、
+     * サーバ側でこの端末の復元キーを失効させる（クラウドバックアップに残ったキーで勝手にサインインさせない）。
+     */
+    var pendingLogouts: List<PendingLogout>
+
+    /**
+     * このインストールで最後に復元キーを作成・登録した時刻（epoch ミリ秒）。null なら未作成か、
+     * 端末のキーを消した（サインアウト・unknown_credential）後。
+     * null のとき、または古いとき（端末側でキーが失われていても気づけないため）は、サーバが「登録済み」と言っても作り直す。
+     */
+    var restoreKeyCreatedAt: Long?
 }
 
 /** session.xml は data_extraction_rules.xml でバックアップ対象外にしている。 */
@@ -40,7 +57,19 @@ class SharedPrefsSessionStore(context: Context) : SessionStore {
         prefs.edit().remove(KEY).apply()
     }
 
-    private companion object { const val KEY = "session" }
+    override var pendingLogouts: List<PendingLogout>
+        get() = prefs.getString(PENDING_LOGOUT, null)?.let { runCatching { json.decodeFromString<List<PendingLogout>>(it) }.getOrNull() }.orEmpty()
+        set(value) { prefs.edit().putString(PENDING_LOGOUT, json.encodeToString(value)).apply() }
+
+    override var restoreKeyCreatedAt: Long?
+        get() = prefs.getLong(RESTORE_KEY_CREATED_AT, -1).takeIf { it >= 0 }
+        set(value) { prefs.edit().apply { if (value == null) remove(RESTORE_KEY_CREATED_AT) else putLong(RESTORE_KEY_CREATED_AT, value) }.apply() }
+
+    private companion object {
+        const val KEY = "session"
+        const val PENDING_LOGOUT = "pending_logout"
+        const val RESTORE_KEY_CREATED_AT = "restore_key_created_at"
+    }
 }
 
 /**

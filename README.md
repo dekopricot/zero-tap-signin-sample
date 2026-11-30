@@ -31,7 +31,7 @@ docker compose up --build
 |---|---|---|
 | `STUB_MODE` | `mock` | 下の 2 つの既定値。`mock`: 署名検証なし、`verify`: 実検証 |
 | `GOOGLE_MODE` | `STUB_MODE` | `verify` で Google ID トークンを実検証（署名・iss・aud・exp・nonce・email_verified） |
-| `WEBAUTHN_MODE` | `STUB_MODE` | `verify` は M3b で実装予定（今は 501） |
+| `WEBAUTHN_MODE` | `STUB_MODE` | `verify` で WebAuthn（復元キー・パスキー）の署名を実検証（webauthn4j。origin は `https://<RP_ID>` と `android:apk-key-hash:<署名証明書>`、復元キーは UV・UP なしを許容） |
 | `GOOGLE_JWKS_URL` | Google の JWKS | 通常は変更不要 |
 | `GOOGLE_CLOCK_SKEW_SECONDS` | `60` | ID トークンの exp / iat の許容誤差 |
 | `PORT` | `8080` | |
@@ -52,7 +52,7 @@ docker compose up --build
 - Google: `idToken` に本物の ID トークン（署名は見ない）か、`mock:<email>` を渡す。
 - WebAuthn: Credential Manager が返した JSON をそのまま送れる。署名は検証しないが、
   `clientDataJSON` 内の challenge が取れれば使い捨てチェックを行う。
-- 状態確認: `GET /stub/admin/state`、初期化: `POST /stub/admin/reset`
+- 状態確認: `GET /stub/admin/state`、初期化: `POST /stub/admin/reset`、復元キーだけ失効: `POST /stub/admin/revoke-restore-keys`
 
 ## 異常系シナリオ（ヘッダ `X-Stub-Scenario`、カンマ区切りで複数可）
 
@@ -84,7 +84,7 @@ docker compose up --build
 - デバッグビルドにはスタブの異常系シナリオを選ぶメニューがある。
 
 ```sh
-cd server && GOOGLE_MODE=verify ./gradlew run
+cd server && STUB_MODE=verify ./gradlew run
 adb reverse tcp:8080 tcp:8080
 cd android && ./gradlew :app:installDebug
 ./gradlew :app:testDebugUnitTest   # 単体テスト

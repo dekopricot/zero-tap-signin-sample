@@ -8,7 +8,7 @@ data class StubConfig(
     val mode: Mode = Mode.MOCK,
     /** Google ID トークンの検証モード（M3a で verify 実装済み）。 */
     val googleMode: Mode = mode,
-    /** WebAuthn の検証モード（verify は M3b で実装予定。現状 501）。 */
+    /** WebAuthn の検証モード（verify: webauthn4j で署名を検証。M3b）。 */
     val webAuthnMode: Mode = mode,
     val port: Int = 8080,
     /** WebAuthn の rpId。assetlinks.json を HTTPS で配信できるドメインにする。 */
@@ -41,6 +41,18 @@ data class StubConfig(
         const val DEBUG_KEYSTORE_SHA256 =
             "B0:F7:E6:3C:F9:3F:0A:EB:96:AD:C7:7F:9B:A3:F5:53:79:3D:0C:D3:00:C4:2E:C5:59:17:B4:22:3C:72:4C:C7"
 
+        /**
+         * SHA-256 フィンガープリントを assetlinks.json の形式（大文字・コロン区切り）にそろえる。
+         * `aabb...`（apksigner の出力）も受け付ける。形式が違えば起動時にエラーにする。
+         */
+        fun normalizeFingerprint(fp: String): String {
+            val hex = fp.filter { it != ':' && !it.isWhitespace() }.uppercase()
+            require(hex.length == 64 && hex.all { it in "0123456789ABCDEF" }) {
+                "ANDROID_CERT_SHA256 は SHA-256（16 進 64 桁、コロン区切り可）で指定してください: $fp"
+            }
+            return hex.chunked(2).joinToString(":")
+        }
+
         private fun mode(v: String?) = v?.let { Mode.valueOf(it.uppercase()) }
 
         fun fromEnv(env: Map<String, String> = System.getenv()): StubConfig {
@@ -55,7 +67,9 @@ data class StubConfig(
                 rpName = env["RP_NAME"] ?: d.rpName,
                 androidPackageName = env["ANDROID_PACKAGE_NAME"] ?: d.androidPackageName,
                 androidCertFingerprints = env["ANDROID_CERT_SHA256"]
-                    ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: d.androidCertFingerprints,
+                    ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.map(::normalizeFingerprint)
+                    ?.also { require(it.isNotEmpty()) { "ANDROID_CERT_SHA256 が空です（未設定なら debug.keystore の値を使います）" } }
+                    ?: d.androidCertFingerprints,
                 googleWebClientId = env["GOOGLE_WEB_CLIENT_ID"] ?: d.googleWebClientId,
                 googleJwksUrl = env["GOOGLE_JWKS_URL"] ?: d.googleJwksUrl,
                 googleClockSkewSeconds = env["GOOGLE_CLOCK_SKEW_SECONDS"]?.toLong() ?: d.googleClockSkewSeconds,

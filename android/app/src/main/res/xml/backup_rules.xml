@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11（API 30）以下用。12 以上は data_extraction_rules.xml を使う。中身は同じにしておくこと。 -->
+<!-- セッション（トークン）は端末に紐づくのでバックアップ・端末間転送しない。 -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="session.xml" />
+</full-backup-content>

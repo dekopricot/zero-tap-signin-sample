@@ -1,7 +1,8 @@
 # 実機確認手順（M3a / M3b / M4 / M5: 復元キー・Google ゼロタップ・パスワード・サインアウト）
 
 ## 前提
-- Android 17（API 37）以上の実機またはエミュレータ（**Google Play** 入りのイメージ）。Google アカウントでログイン済み。
+- Android 10（API 29）以上の実機またはエミュレータ（**Google Play** 入りのイメージ）。Google アカウントでログイン済み。古い OS の確認は Android 10 と 13（Play 開発者サービス経由）、新しい OS は 14 以上（OS の Credential Manager）の両方で行うのが望ましい。
+- Google Play 開発者サービスの無いイメージ（AOSP）で起動すると、復元キー・自動選択・Google ボタンは使えず、メール＋パスワードだけで動くこと（クラッシュしないこと）も確認する。
 - Google Cloud の OAuth クライアント（開発用）が作成済み:
   - Web: `YOUR_WEB_CLIENT_ID.apps.googleusercontent.com`（スタブとアプリの既定値に設定済み）
   - Android: パッケージ `io.github.dekopricot.zerotap`、SHA-1 `B4:ED:29:47:B1:88:AC:A9:01:0A:F8:3D:30:0E:C7:FC:4A:B0:4B:5A`

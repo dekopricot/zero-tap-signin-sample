@@ -19,7 +19,11 @@ class ZeroTapApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        val foreground = ForegroundActivity().also(::registerActivityLifecycleCallbacks)
+        // アプリ自身の Activity だけ（Credential Manager の補助 Activity は除く）
+        // このクラス（マニフェストで参照するので難読化しても名前が変わらない）のパッケージを基準にする
+        // （Class.packageName は API 31 から）
+        val appPackage = javaClass.name.substringBeforeLast('.') + "."
+        val foreground = ForegroundActivity { it.javaClass.name.startsWith(appPackage) }.also(::registerActivityLifecycleCallbacks)
         credentialClient = AndroidCredentialClient(this, foreground::get)
         val api = OkHttpAuthApi(BuildConfig.STUB_BASE_URL, scenario = { if (BuildConfig.DEBUG) ScenarioHolder.current else null })
         val deviceIds = DeviceIdProvider(this)

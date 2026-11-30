@@ -41,7 +41,7 @@ interface SessionStore {
     var restoreKeyCreatedAt: Long?
 }
 
-/** session.xml は data_extraction_rules.xml でバックアップ対象外にしている。 */
+/** session.xml はバックアップ対象外（Android 12 以上は data_extraction_rules.xml、11 以下は backup_rules.xml）。 */
 class SharedPrefsSessionStore(context: Context) : SessionStore {
     private val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }

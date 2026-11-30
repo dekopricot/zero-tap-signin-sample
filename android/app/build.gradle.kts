@@ -19,7 +19,7 @@ android {
 
     defaultConfig {
         applicationId = "io.github.dekopricot.zerotap"
-        minSdk = 37
+        minSdk = 29 // Android 10
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
@@ -45,6 +45,12 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    lint {
+        // asset_statements（アプリ→Web サイトの関連付け）はアプリと Web でパスワードを共有するときだけ必要。
+        // このアプリには対になる Web サイトが無いので入れない（復元キー・パスキーは rpId 側の assetlinks.json で足りる）。
+        disable += "CredManMissingDal"
     }
 
     compileOptions {

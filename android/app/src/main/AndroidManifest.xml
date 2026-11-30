@@ -4,13 +4,15 @@
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!--
-      allowBackup=true: M5 の Restore Credentials で BackupAgent.onRestoreFinished() を使うため。
-      セッションや端末 ID はバックアップしない（data_extraction_rules.xml / noBackupFilesDir）。
+      allowBackup=true: アプリのデータをバックアップ対象にしておく（復元キー自体は Credential Manager 側でバックアップされる）。
+      セッションや端末 ID はバックアップしない。Android 12 以上は data_extraction_rules.xml、
+      11 以下は backup_rules.xml（fullBackupContent）で除外し、端末 ID は noBackupFilesDir に置く。
     -->
     <application
         android:name=".ZeroTapApp"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:label="ZeroTap"
         android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">

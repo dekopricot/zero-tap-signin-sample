@@ -424,4 +424,25 @@ class SignInCoordinatorTest {
         }
         assertTrue(coordinator().start(cc) is AuthState.SignedIn)
     }
+
+    @Test fun `device without credential manager support falls back to the sign-in screen quietly`() = runTest {
+        // 古い Play 開発者サービス・非 GMS 端末: 復元キーも自動選択も Unavailable → メール＋パスワード画面（メッセージなし）
+        val cc = FakeCc(restore = CredentialResult.Unavailable, silent = CredentialResult.Unavailable)
+        assertEquals(AuthState.SignedOut(null), coordinator().start(cc))
+        assertEquals(0, cc.restoreCleared)
+    }
+
+    @Test fun `failed restore key creation keeps sign-in and is retried next time`() = runTest {
+        store.s = StoredSession("at", "rt", user, "password")
+        val cc = FakeCc().apply { created = null }
+        coordinator().ensureRestoreKey(cc, AuthState.SignedIn(user, "password"))
+        assertEquals(1, cc.createRequests.size)
+        assertTrue(api.calls.none { it.startsWith("regVerify") })
+        assertNull(store.restoreKeyCreatedAt)
+        assertEquals("at", store.s?.accessToken) // サインインはそのまま
+        assertEquals(0, cc.restoreCleared)
+        cc.created = "ok"
+        coordinator().ensureRestoreKey(cc, AuthState.SignedIn(user, "password"))
+        assertEquals(clock, store.restoreKeyCreatedAt)
+    }
 }

@@ -69,8 +69,8 @@ docker compose up --build
 
 ## Android アプリ（android/）
 
-- minSdk / targetSdk 37、Jetpack Compose、Credential Manager。
-- 起動時: 保存済みセッション → なければ Credential Manager で自動サインイン（保存済みパスワード、認可済み Google アカウントの autoSelect）→ それも無ければサインイン画面。
+- minSdk 29（Android 10）/ targetSdk 37、Jetpack Compose、Credential Manager（Android 13 以下は Google Play 開発者サービス経由）。
+- 起動時: 保存済みセッション → なければ 復元キー（UI なし）→ Credential Manager の自動サインイン（保存済みパスワード、認可済み Google アカウントの autoSelect）→ それも無ければサインイン画面。使えない端末では各段を飛ばしてメール＋パスワードへ進む。
 - デバッグ鍵 `android/app/debug.keystore`（チーム共通）で署名する。
 
 > ⚠️ **このデバッグ鍵は公開情報として扱う**（パスワード `android` でリポジトリに入っている）。誰でもこの鍵で同じパッケージ名のアプリに署名できるため、

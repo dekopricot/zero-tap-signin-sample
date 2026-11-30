@@ -133,11 +133,14 @@
 - **ライブラリ**: `androidx.credentials:credentials` / `credentials-play-services-auth`（最新安定版）、`com.google.android.libraries.identity.googleid:googleid`。旧 `GoogleSignInClient` / One Tap は使わない。
 - **構成**: `AuthRepository`（サーバ API）＋ `CredentialManagerDataSource`（Credential Manager 呼び出し）＋ `SignInCoordinator`（§2 のフロー制御、状態マシン）。API クライアントは OpenAPI から生成、接続先（スタブ／本番）はビルドバリアントで切替。
 - **復元キー**:
-  - サインイン成功時と、起動時に「サインイン済みかつローカルフラグ `has_synced_restore_credential` なし」のときに作成。
-  - フラグは **バックアップ対象外**のストレージに置く（`data_extraction_rules.xml` で除外）。でないと新端末でキーを作り直さない。
-  - `BackupAgent.onRestoreFinished()` ＋ 初回起動フォールバックの 2 段構え。
+  - サインイン成功時と、起動時にサインイン済みのとき、必要なら作成（このインストールで未作成、30 日以上前に作成、サーバ側で失効のいずれか）。
+  - 作成時刻の記録は **バックアップ対象外**のストレージに置く（12 以上は `data_extraction_rules.xml`、11 以下は `backup_rules.xml` の両方で除外）。でないと新端末でキーを作り直さない。
+  - 復元は初回起動時に試す。`BackupAgent.onRestoreFinished()` での先回り（起動前のサインイン）は未実装（必要になったら追加）。
+  - 復元キーが使えない端末でも、起動のたびに 1 回試す（失敗の種類で「非対応」と「一時的な失敗」を見分けにくく、止めると対応端末でキーを作り損ねるため）。サーバへの問い合わせ（取得用と作成用で最大 2 回）の負担は許容する。
 - **サインアウト／401**: `clearCredentialState()` と `TYPE_CLEAR_RESTORE_CREDENTIAL` の両方、ローカルフラグ削除。
-- **非対応端末**: minSdk 37 なので API レベルの分岐は不要。Google Play 開発者サービスなし端末は**サポート対象外**とするが、`*ProviderConfigurationException` を捕まえてメール＋パスワード画面へ落とす処理だけは入れる（クラッシュさせない）。
+- **対応 OS**: minSdk 29（Android 10）。Credential Manager は Android 13 以下では `credentials-play-services-auth`（Google Play 開発者サービス）経由、14 以上は OS の仕組みで動く。復元キー・パスキー・Google の自動選択はいずれも Google Play 開発者サービスがあれば Android 9 以上で使えるので、**API レベルでの分岐は入れない**。
+  - 使えない端末（Play 開発者サービスが古い・無い、プロバイダが復元キーに未対応など）では、Credential Manager が `*UnsupportedException` / `*ProviderConfigurationException` / `CreateCredentialException` を返す。アプリはそれを「使えない」として扱い、次の手段（復元キー → 自動選択 → メール＋パスワード画面）へ静かに進む。クラッシュさせない。
+  - セッションのバックアップ除外は、12 以上は `data_extraction_rules.xml`、11 以下は `backup_rules.xml`（`fullBackupContent`）の両方に書く。
 - **メール＋パスワード**: サインイン成功時に `CreatePasswordRequest` で Credential Manager（Google パスワードマネージャー）に保存を提案し、次回以降は `GetPasswordOption` で 1 タップにする。
 - **計測**: 各段（復元キー／自動選択／手動）の成功率・失敗理由をログ送信し、ゼロタップ到達率を KPI にする。
 - **テスト**: スタブの `mock` モード＋シナリオで UI テスト、`verify` モードで実機 E2E。復元は `adb shell bmgr` や Android Studio の Cloud backup / D2D テスト機能で確認。
@@ -173,7 +176,7 @@ M3a と M4 はドメイン不要なので先に進められる。M3b・M5・M6 �
 2. 既存のサインイン手段: メール＋パスワード。
 3. スタブの技術: Kotlin（Ktor）。
 4. 開発用 HTTPS ドメイン: 用意できない → §3.1.1 の構成（ローカル API ＋ assetlinks だけ静的ホスティング）。
-5. minSdk: 37。Google Play 開発者サービスなし端末はサポート対象外（フォールバックのみ）と仮定。
+5. minSdk: 29（Android 10）。当初 37 としていたが、Android 10 まで対応する前提に変更（2026-11-30）。Google Play 開発者サービスなし端末はサポート対象外（メール＋パスワードへのフォールバックのみ）。
 
 6. rpId ドメイン: Firebase Hosting（ゼロタップ確認用とわかる名前にするため。GitHub Pages のユーザーサイト案から変更）→ rpId = `zero-tap-signin-check.web.app`（2026-11-30 Firebase プロジェクト ID `zero-tap-signin-check` で確定）、パッケージ名 `io.github.dekopricot.zerotap`。配信ファイルは `hosting/`。
 7. 未登録 Google ユーザー: 自動登録（201）。同じメールのパスワードユーザーがいる場合は 409 `account_link_required`（連携 UI は後続で検討）。

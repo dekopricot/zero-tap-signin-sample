@@ -1,0 +1,386 @@
+openapi: 3.0.3
+info:
+  title: Zero-tap Sign-in API (stub contract)
+  version: 0.1.0
+  description: |
+    全 /v1 エンドポイントは本文の不備に 400 invalid_request、サーバ障害に 5xx を返しうる。
+    Android アプリのゼロタップサインイン（Restore Credentials / Sign in with Google 自動選択 / パスキー）と
+    既存のメール＋パスワードサインインに必要な API 契約。スタブサーバ（server/）はこの契約を実装する。
+    バックエンドへの要求仕様の叩き台。補足は docs/BACKEND_REQUIREMENTS.md を参照。
+
+    - バイナリ値（challenge, user.id, credential id）はすべてパディングなし Base64URL。
+    - WebAuthn の JSON は Credential Manager がそのまま受け渡す形式（PublicKeyCredentialCreationOptionsJSON 等）。
+    - スタブ専用: リクエストヘッダ `X-Stub-Scenario` で異常系を再現できる（本番には不要）。
+servers:
+  - url: http://localhost:8080
+    description: ローカルのスタブ（実機からは `adb reverse tcp:8080 tcp:8080`）
+tags:
+  - name: password
+  - name: webauthn
+  - name: google
+  - name: session
+  - name: device
+  - name: wellknown
+  - name: stub-admin
+paths:
+  /v1/auth/password/signup:
+    post:
+      tags: [password]
+      parameters: [ { $ref: '#/components/parameters/StubScenario' } ]
+      summary: メール＋パスワードで新規登録
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordSignupRequest' }
+      responses:
+        '201': { description: 登録しサインイン, content: { application/json: { schema: { $ref: '#/components/schemas/SessionResponse' } } } }
+        '409': { $ref: '#/components/responses/Error' }
+        '400': { $ref: '#/components/responses/Error' }
+  /v1/auth/password/login:
+    post:
+      tags: [password]
+      parameters: [ { $ref: '#/components/parameters/StubScenario' } ]
+      summary: メール＋パスワードでサインイン
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordLoginRequest' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/SessionResponse' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '400': { $ref: '#/components/responses/Error' }
+
+  /v1/webauthn/registration/options:
+    post:
+      tags: [webauthn]
+      parameters: [ { $ref: '#/components/parameters/StubScenario' } ]
+      summary: パスキー／復元キーの作成オプション
+      description: |
+        サインイン済みユーザーに対し、`CreatePublicKeyCredentialRequest`（パスキー）または
+        `CreateRestoreCredentialRequest`（復元キー）に渡す JSON を返す。`excludeCredentials` には同ユーザーの同種キーを入れる。
+      security: [ { bearerAuth: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegistrationOptionsRequest' }
+      responses:
+        '200':
+          description: PublicKeyCredentialCreationOptionsJSON
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegistrationOptionsResponse' }
+        '401': { $ref: '#/components/responses/Error' }
+        '400': { $ref: '#/components/responses/Error' }
+  /v1/webauthn/registration/verify:
+    post:
+      tags: [webauthn]
+      parameters: [ { $ref: '#/components/parameters/StubScenario' } ]
+      summary: 作成結果を検証して公開鍵を保存
+      security: [ { bearerAuth: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegistrationVerifyRequest' }
+      responses:
+        '201': { description: 保存した, content: { application/json: { schema: { $ref: '#/components/schemas/CredentialInfo' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '409': { description: 同じ credential ID が別ユーザー／別種別で登録済み（code=credential_conflict）, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /v1/webauthn/authentication/options:
+    post:
+      tags: [webauthn]
+      parameters: [ { $ref: '#/components/parameters/StubScenario' } ]
+      summary: 認証オプション（未認証で呼べる）
+      description: |
+        新端末はユーザーを知らないため認証不要。`allowCredentials` は空、ユーザーは応答の `userHandle` で特定する。
+        `userVerification` は `preferred`（Android は復元キーでは `discouraged` に上書きする）。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AuthenticationOptionsRequest' }
+      responses:
+        '200':
+          description: PublicKeyCredentialRequestOptionsJSON
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthenticationOptionsResponse' }
+        '400': { $ref: '#/components/responses/Error' }
+  /v1/webauthn/authentication/verify:
+    post:
+      tags: [webauthn]
+      parameters: [ { $ref: '#/components/parameters/StubScenario' } ]
+      summary: アサーションを検証してセッション発行
+      description: 復元キー（kind=restore_key）では UV フラグ false を許容する。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AuthenticationVerifyRequest' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/SessionResponse' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { description: 未登録または失効済みのクレデンシャル（code=unknown_credential）。アプリはローカルの復元キーを削除する, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
+  /v1/auth/google:
+    post:
+      tags: [google]
+      parameters: [ { $ref: '#/components/parameters/StubScenario' } ]
+      summary: Google ID トークンでサインイン／登録
+      description: |
+        ID トークンを検証（署名, aud=Web クライアント ID, iss, exp, nonce）し `sub` でユーザーを特定する。
+        未登録ユーザーの扱いはサーバ設定で切替: 自動登録して 201、または 404 user_not_found。
+        同じメールのパスワードユーザーが既にいる場合は 409 account_link_required。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GoogleSignInRequest' }
+      responses:
+        '200': { description: 既存ユーザー, content: { application/json: { schema: { $ref: '#/components/schemas/SessionResponse' } } } }
+        '201': { description: 新規登録, content: { application/json: { schema: { $ref: '#/components/schemas/SessionResponse' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '400': { $ref: '#/components/responses/Error' }
+
+  /v1/auth/refresh:
+    post:
+      tags: [session]
+      parameters: [ { $ref: '#/components/parameters/StubScenario' } ]
+      summary: アクセストークン更新
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties: { refreshToken: { type: string } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/SessionResponse' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '400': { $ref: '#/components/responses/Error' }
+  /v1/auth/logout:
+    post:
+      tags: [session]
+      parameters: [ { $ref: '#/components/parameters/StubScenario' } ]
+      summary: サインアウト（セッション破棄。この端末の復元キーもサーバ側で失効）
+      security: [ { bearerAuth: [] } ]
+      responses:
+        '204': { description: OK }
+        '401': { $ref: '#/components/responses/Error' }
+  /v1/me:
+    get:
+      tags: [session]
+      parameters: [ { $ref: '#/components/parameters/StubScenario' } ]
+      summary: 自分のユーザー情報
+      security: [ { bearerAuth: [] } ]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+
+  /v1/devices/push-token:
+    post:
+      tags: [device]
+      parameters: [ { $ref: '#/components/parameters/StubScenario' } ]
+      summary: FCM トークン登録（復元サインイン後に再登録が必要）。deviceId はセッションの端末と一致すること。サインアウトで削除される
+      security: [ { bearerAuth: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [deviceId, token]
+              properties:
+                deviceId: { type: string }
+                token: { type: string }
+      responses:
+        '204': { description: OK }
+        '401': { $ref: '#/components/responses/Error' }
+        '400': { $ref: '#/components/responses/Error' }
+
+  /.well-known/assetlinks.json:
+    get:
+      tags: [wellknown]
+      summary: Digital Asset Links（rpId ドメインで HTTPS 配信が必要）
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { type: object } }
+
+  /stub/admin/state:
+    get:
+      tags: [stub-admin]
+      summary: スタブ専用。ユーザー・クレデンシャル・セッションの一覧
+      responses: { '200': { description: OK } }
+  /stub/admin/reset:
+    post:
+      tags: [stub-admin]
+      summary: スタブ専用。状態を初期化（シードユーザーのみ残す）
+      responses: { '204': { description: OK } }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+  parameters:
+    StubScenario:
+      name: X-Stub-Scenario
+      in: header
+      required: false
+      description: |
+        スタブ専用。異常系を再現する。本番では無視される。アプリはデバッグビルドの Interceptor で付与する。
+        値（カンマ区切りで複数可）: expired_session, unknown_credential, user_not_found, account_link_required, server_error, slow
+      schema:
+        type: string
+        example: slow,server_error
+  responses:
+    Error:
+      description: エラー
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: |
+                invalid_request, invalid_credentials, email_taken, unauthorized, session_expired,
+                unknown_credential, credential_conflict, verification_failed, invalid_id_token, user_not_found,
+                account_link_required, not_implemented, server_error
+            message: { type: string }
+    User:
+      type: object
+      required: [id, email, displayName]
+      properties:
+        id: { type: string }
+        email: { type: string }
+        displayName: { type: string }
+        hasPassword: { type: boolean }
+        googleLinked: { type: boolean }
+    SessionResponse:
+      type: object
+      required: [accessToken, refreshToken, expiresIn, user]
+      properties:
+        accessToken: { type: string }
+        refreshToken: { type: string }
+        expiresIn: { type: integer, description: 秒 }
+        user: { $ref: '#/components/schemas/User' }
+        signInMethod:
+          description: このセッションを最初に作ったサインイン方法（refresh 後も引き継ぐ）
+          type: string
+          enum: [password, google, passkey, restore_key]
+    PasswordSignupRequest:
+      type: object
+      required: [email, password, deviceId]
+      properties:
+        email: { type: string }
+        password: { type: string, description: 8文字以上 }
+        displayName: { type: string }
+        deviceId: { type: string }
+    PasswordLoginRequest:
+      type: object
+      required: [email, password, deviceId]
+      properties:
+        email: { type: string }
+        password: { type: string }
+        deviceId: { type: string }
+    CredentialKind:
+      type: string
+      enum: [passkey, restore_key]
+    RegistrationOptionsRequest:
+      type: object
+      required: [kind, deviceId]
+      properties:
+        kind: { $ref: '#/components/schemas/CredentialKind' }
+        deviceId: { type: string, description: アプリのインストールごとの ID（バックアップ対象外に保存）。セッションの deviceId と一致すること }
+    RegistrationOptionsResponse:
+      type: object
+      description: PublicKeyCredentialCreationOptionsJSON
+      required: [challenge, rp, user, pubKeyCredParams]
+      properties:
+        challenge: { type: string }
+        rp:
+          type: object
+          properties: { id: { type: string }, name: { type: string } }
+        user:
+          type: object
+          properties: { id: { type: string }, name: { type: string }, displayName: { type: string } }
+        pubKeyCredParams:
+          type: array
+          items:
+            type: object
+            properties: { type: { type: string }, alg: { type: integer } }
+        timeout: { type: integer }
+        attestation: { type: string }
+        excludeCredentials:
+          type: array
+          items:
+            type: object
+            properties: { id: { type: string }, type: { type: string } }
+        authenticatorSelection:
+          type: object
+          properties:
+            residentKey: { type: string }
+            requireResidentKey: { type: boolean }
+            userVerification: { type: string }
+    RegistrationVerifyRequest:
+      type: object
+      required: [kind, deviceId, registrationResponseJson]
+      properties:
+        kind: { $ref: '#/components/schemas/CredentialKind' }
+        deviceId: { type: string }
+        registrationResponseJson:
+          type: string
+          description: CreatePublicKeyCredentialResponse / CreateRestoreCredentialResponse の registrationResponseJson（文字列のまま）
+    CredentialInfo:
+      type: object
+      properties:
+        id: { type: string }
+        kind: { $ref: '#/components/schemas/CredentialKind' }
+        deviceId: { type: string }
+        createdAt: { type: string, format: date-time }
+    AuthenticationOptionsRequest:
+      type: object
+      properties:
+        kind: { $ref: '#/components/schemas/CredentialKind' }
+    AuthenticationOptionsResponse:
+      type: object
+      description: PublicKeyCredentialRequestOptionsJSON
+      required: [challenge, rpId]
+      properties:
+        challenge: { type: string }
+        rpId: { type: string }
+        allowCredentials: { type: array, items: { type: object } }
+        userVerification: { type: string }
+        timeout: { type: integer }
+    AuthenticationVerifyRequest:
+      type: object
+      required: [authenticationResponseJson, deviceId]
+      properties:
+        kind: { $ref: '#/components/schemas/CredentialKind' }
+        deviceId: { type: string }
+        authenticationResponseJson:
+          type: string
+          description: RestoreCredential.authenticationResponseJson / PublicKeyCredential.authenticationResponseJson（文字列のまま）
+    GoogleSignInRequest:
+      type: object
+      required: [idToken, deviceId]
+      properties:
+        idToken: { type: string }
+        nonce: { type: string }
+        deviceId: { type: string }

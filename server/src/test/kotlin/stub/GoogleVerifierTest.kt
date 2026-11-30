@@ -141,6 +141,6 @@ class GoogleVerifierTest {
     }
 
     @Test fun `verify mode requires a client id`() {
-        assertFailsWith<IllegalArgumentException> { RealGoogleIdTokenVerifier(StubConfig(googleMode = Mode.VERIFY)) }
+        assertFailsWith<IllegalArgumentException> { RealGoogleIdTokenVerifier(StubConfig(googleMode = Mode.VERIFY, googleWebClientId = "")) }
     }
 }

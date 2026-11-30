@@ -175,7 +175,7 @@ M3a と M4 はドメイン不要なので先に進められる。M3b・M5・M6 �
 4. 開発用 HTTPS ドメイン: 用意できない → §3.1.1 の構成（ローカル API ＋ assetlinks だけ静的ホスティング）。
 5. minSdk: 37。Google Play 開発者サービスなし端末はサポート対象外（フォールバックのみ）と仮定。
 
-6. rpId ドメイン: Firebase Hosting（ゼロタップ確認用とわかる名前にするため。GitHub Pages のユーザーサイト案から変更）→ rpId = `zero-tap-signin-check.web.app`（プロジェクト ID 確定後に合わせる）、パッケージ名 `io.github.dekopricot.zerotap`。配信ファイルは `hosting/`。
+6. rpId ドメイン: Firebase Hosting（ゼロタップ確認用とわかる名前にするため。GitHub Pages のユーザーサイト案から変更）→ rpId = `zero-tap-signin-check.web.app`（2026-11-30 Firebase プロジェクト ID `zero-tap-signin-check` で確定）、パッケージ名 `io.github.dekopricot.zerotap`。配信ファイルは `hosting/`。
 7. 未登録 Google ユーザー: 自動登録（201）。同じメールのパスワードユーザーがいる場合は 409 `account_link_required`（連携 UI は後続で検討）。
 
 ### 実機確認に必要な準備（ユーザー側）

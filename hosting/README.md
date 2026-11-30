@@ -1,6 +1,6 @@
 # rpId ドメイン用の静的ファイル（Firebase Hosting）
 
-WebAuthn（復元キー・パスキー）の rpId を Firebase Hosting のドメイン（既定: `zero-tap-signin-check.web.app`）にするため、
+WebAuthn（復元キー・パスキー）の rpId を Firebase Hosting のドメイン（`zero-tap-signin-check.web.app`、プロジェクト ID `zero-tap-signin-check` で確定済み）にするため、
 `public/.well-known/assetlinks.json` を配信する。`assetlinks.json` はドメイン直下（`https://<rpId>/.well-known/assetlinks.json`）に
 置く必要があるので、`<user>.github.io/<repo>/` のようなサブパスでは使えない。
 

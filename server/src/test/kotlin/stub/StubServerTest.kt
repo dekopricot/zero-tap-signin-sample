@@ -259,6 +259,6 @@ class StubServerTest {
 
     @Test fun `assetlinks lists package and fingerprints`() = stub {
         val body = client.get("/.well-known/assetlinks.json").bodyAsText()
-        assertTrue(body.contains("get_login_creds") && body.contains("com.example.zerotap") && body.contains("AA:BB"))
+        assertTrue(body.contains("get_login_creds") && body.contains("io.github.dekopricot.zerotap") && body.contains("AA:BB"))
     }
 }

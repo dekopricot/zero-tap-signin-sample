@@ -36,8 +36,8 @@ fun main() {
 fun Application.module(
     config: StubConfig = StubConfig.fromEnv(),
     store: Store = Store(config),
-    webAuthn: WebAuthnVerifier = if (config.mode == Mode.MOCK) MockWebAuthnVerifier() else NotImplementedWebAuthnVerifier(),
-    google: GoogleIdTokenVerifier = if (config.mode == Mode.MOCK) MockGoogleIdTokenVerifier() else NotImplementedGoogleIdTokenVerifier(),
+    webAuthn: WebAuthnVerifier = if (config.webAuthnMode == Mode.MOCK) MockWebAuthnVerifier() else NotImplementedWebAuthnVerifier(),
+    google: GoogleIdTokenVerifier = if (config.googleMode == Mode.MOCK) MockGoogleIdTokenVerifier() else RealGoogleIdTokenVerifier(config),
 ) {
     install(ContentNegotiation) { json(lenientJson) }
     install(CallLogging)
@@ -51,7 +51,7 @@ fun Application.module(
     }
     install(scenarioPlugin(config))
 
-    log.info("Stub server mode=${config.mode} rpId=${config.rpId}")
+    log.info("Stub server google=${config.googleMode} webauthn=${config.webAuthnMode} rpId=${config.rpId}")
 
     fun ApplicationCall.requireSession(): Session {
         if (hasScenario(Scenario.EXPIRED_SESSION)) throw ApiException(401, "session_expired", "シナリオ expired_session")
@@ -82,7 +82,7 @@ fun Application.module(
     /** mock では challenge が取れなければ検証を省略。verify では必須。 */
     fun checkChallenge(challenge: String?, purpose: String, userId: String?) {
         if (challenge == null) {
-            if (config.mode == Mode.VERIFY) throw ApiException(400, "verification_failed", "challenge がありません")
+            if (config.webAuthnMode == Mode.VERIFY) throw ApiException(400, "verification_failed", "challenge がありません")
             return
         }
         val c = store.consumeChallenge(challenge, purpose)
@@ -91,7 +91,9 @@ fun Application.module(
     }
 
     routing {
-        get("/health") { call.respond(mapOf("status" to "ok", "mode" to config.mode.name.lowercase())) }
+        get("/health") {
+            call.respond(mapOf("status" to "ok", "googleMode" to config.googleMode.name.lowercase(), "webAuthnMode" to config.webAuthnMode.name.lowercase()))
+        }
 
         get("/.well-known/assetlinks.json") {
             call.respond(buildJsonArray {
@@ -128,12 +130,25 @@ fun Application.module(
             }
 
             // ---- Google ----
+            // Google の nonce はサーバが発行し、使い捨てにする（ID トークンの再利用防止）
+            post("/auth/google/nonce") {
+                val c = store.newChallenge(null, Store.GOOGLE_NONCE)
+                call.respond(GoogleNonceResponse(c.value, config.challengeTtlSeconds))
+            }
             post("/auth/google") {
                 val req = call.receive<GoogleSignInRequest>()
                 requireDeviceId(req.deviceId)
+                fun invalidNonce() = ApiException(401, "invalid_nonce", "nonce が無効・期限切れ・使用済みです。取得し直してください")
+                if (req.nonce != null) {
+                    store.peekChallenge(req.nonce, Store.GOOGLE_NONCE) ?: throw invalidNonce()
+                } else if (config.googleMode == Mode.VERIFY) {
+                    throw ApiException(401, "invalid_nonce", "nonce は必須です（/v1/auth/google/nonce で取得）")
+                }
                 if (call.hasScenario(Scenario.USER_NOT_FOUND)) throw ApiException(404, "user_not_found", "シナリオ user_not_found")
                 if (call.hasScenario(Scenario.ACCOUNT_LINK_REQUIRED)) throw ApiException(409, "account_link_required", "シナリオ account_link_required")
                 val g = google.verify(req.idToken, req.nonce)
+                // 検証に成功してから消費する（503 などの一時的な失敗なら同じ nonce で再試行できる）。同時送信の 2 回目はここで弾く。
+                if (req.nonce != null) store.consumeChallenge(req.nonce, Store.GOOGLE_NONCE) ?: throw invalidNonce()
                 store.findByGoogleSub(g.sub)?.let { u ->
                     return@post call.respond(sessionResponse(store.issueSession(u.id, req.deviceId, SignInMethod.GOOGLE)))
                 }
@@ -238,7 +253,8 @@ fun Application.module(
         route("/stub/admin") {
             get("/state") {
                 call.respond(buildJsonObject {
-                    put("mode", config.mode.name.lowercase())
+                    put("googleMode", config.googleMode.name.lowercase())
+                    put("webAuthnMode", config.webAuthnMode.name.lowercase())
                     putJsonArray("users") {
                         store.users.values.forEach { u ->
                             addJsonObject {

@@ -7,6 +7,8 @@ Android のゼロタップサインイン（Restore Credentials / Sign in with G
 - API 契約（OpenAPI）: [api/openapi.yaml](api/openapi.yaml)
 - バックエンドへの要求事項: [docs/BACKEND_REQUIREMENTS.md](docs/BACKEND_REQUIREMENTS.md)
 - スタブ実装（Kotlin / Ktor）: [server/](server/)
+- Android アプリ（M4）: [android/](android/)
+- rpId ドメイン（Firebase Hosting）に置く assetlinks.json: [hosting/](hosting/)
 
 ## 起動
 
@@ -26,12 +28,16 @@ docker compose up --build
 
 | 変数 | 既定 | 説明 |
 |---|---|---|
-| `STUB_MODE` | `mock` | `mock`: 署名検証なし。`verify`: 実検証（M3 で実装予定、今は 501） |
+| `STUB_MODE` | `mock` | 下の 2 つの既定値。`mock`: 署名検証なし、`verify`: 実検証 |
+| `GOOGLE_MODE` | `STUB_MODE` | `verify` で Google ID トークンを実検証（署名・iss・aud・exp・nonce・email_verified） |
+| `WEBAUTHN_MODE` | `STUB_MODE` | `verify` は M3b で実装予定（今は 501） |
+| `GOOGLE_JWKS_URL` | Google の JWKS | 通常は変更不要 |
+| `GOOGLE_CLOCK_SKEW_SECONDS` | `60` | ID トークンの exp / iat の許容誤差 |
 | `PORT` | `8080` | |
-| `RP_ID` / `RP_NAME` | `example.com` / `Zero-tap Stub` | WebAuthn の rpId |
-| `ANDROID_PACKAGE_NAME` | `com.example.zerotap` | assetlinks.json 用 |
-| `ANDROID_CERT_SHA256` | なし | 署名証明書 SHA-256（`AA:BB:...`、カンマ区切り） |
-| `GOOGLE_WEB_CLIENT_ID` | なし | ID トークンの `aud`（verify モード） |
+| `RP_ID` / `RP_NAME` | `zero-tap-signin-check.web.app` / `Zero-tap Stub` | WebAuthn の rpId |
+| `ANDROID_PACKAGE_NAME` | `io.github.dekopricot.zerotap` | assetlinks.json 用 |
+| `ANDROID_CERT_SHA256` | `android/app/debug.keystore` の値 | 署名証明書 SHA-256（`AA:BB:...`、カンマ区切り） |
+| `GOOGLE_WEB_CLIENT_ID` | なし | ID トークンの `aud`。`GOOGLE_MODE=verify` で必須 |
 | `GOOGLE_AUTO_SIGNUP` | `true` | 未登録 Google ユーザーを自動登録するか（`false` で 404 `user_not_found`） |
 | `ACCESS_TOKEN_TTL_SECONDS` | `3600` | |
 | `REFRESH_TOKEN_TTL_SECONDS` | `2592000`（30 日） | |
@@ -59,3 +65,26 @@ docker compose up --build
 | `slow` | すべての `/v1/*` を遅延 |
 
 アプリのデバッグビルドに「シナリオ選択」メニューを置き、OkHttp の Interceptor でこのヘッダを付けると異常系の画面確認がしやすい。
+
+## Android アプリ（android/）
+
+- minSdk / targetSdk 37、Jetpack Compose、Credential Manager。
+- 起動時: 保存済みセッション → なければ Credential Manager で自動サインイン（保存済みパスワード、認可済み Google アカウントの autoSelect）→ それも無ければサインイン画面。
+- デバッグ鍵 `android/app/debug.keystore`（チーム共通）で署名する。
+
+> ⚠️ **このデバッグ鍵は公開情報として扱う**（パスワード `android` でリポジトリに入っている）。誰でもこの鍵で同じパッケージ名のアプリに署名できるため、
+> 登録してよいのは**開発専用**の rpId（`zero-tap-signin-check.web.app`）と**開発専用**の Google OAuth クライアントだけ。
+> 本番のドメインの assetlinks.json や本番の OAuth クライアントには、リリース鍵／Play App Signing 鍵だけを登録し、この鍵は絶対に登録しないこと。
+
+
+  - SHA-1: `B4:ED:29:47:B1:88:AC:A9:01:0A:F8:3D:30:0E:C7:FC:4A:B0:4B:5A`（Google Cloud の Android OAuth クライアントに登録）
+  - SHA-256: `B0:F7:E6:3C:F9:3F:0A:EB:96:AD:C7:7F:9B:A3:F5:53:79:3D:0C:D3:00:C4:2E:C5:59:17:B4:22:3C:72:4C:C7`（assetlinks.json）
+- Google の Web クライアント ID は `android/local.properties` に `GOOGLE_WEB_CLIENT_ID=...` で設定する。未設定なら「Google でログイン（mock）」になり、スタブの mock モードで動く。
+- デバッグビルドにはスタブの異常系シナリオを選ぶメニューがある。
+
+```sh
+cd server && GOOGLE_MODE=verify GOOGLE_WEB_CLIENT_ID=xxxx.apps.googleusercontent.com ./gradlew run
+adb reverse tcp:8080 tcp:8080
+cd android && ./gradlew :app:installDebug
+./gradlew :app:testDebugUnitTest   # 単体テスト
+```

@@ -1,0 +1,15 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "io.github.dekopricot.zerotap",
+      "sha256_cert_fingerprints": [
+        "B0:F7:E6:3C:F9:3F:0A:EB:96:AD:C7:7F:9B:A3:F5:53:79:3D:0C:D3:00:C4:2E:C5:59:17:B4:22:3C:72:4C:C7"
+      ]
+    }
+  }
+]

@@ -82,15 +82,10 @@ class MockGoogleIdTokenVerifier : GoogleIdTokenVerifier {
     }
 }
 
-/** verify モード（M3 で webauthn4j / google-api-client を使って実装予定）。 */
+/** WebAuthn の verify モード（M3b で webauthn4j を使って実装予定）。 */
 class NotImplementedWebAuthnVerifier : WebAuthnVerifier {
-    private fun ni(): Nothing = throw ApiException(501, "not_implemented", "verify モードの WebAuthn 検証は M3 で実装予定です")
+    private fun ni(): Nothing = throw ApiException(501, "not_implemented", "verify モードの WebAuthn 検証は M3b で実装予定です")
     override fun verifyRegistration(responseJson: String, expectedChallenge: String?, kind: CredentialKind) = ni()
     override fun parseAssertion(responseJson: String) = ni()
     override fun verifyAssertion(responseJson: String, credential: StoredCredential, expectedChallenge: String) = ni()
-}
-
-class NotImplementedGoogleIdTokenVerifier : GoogleIdTokenVerifier {
-    override fun verify(idToken: String, nonce: String?): GoogleIdentity =
-        throw ApiException(501, "not_implemented", "verify モードの ID トークン検証は M3 で実装予定です")
 }

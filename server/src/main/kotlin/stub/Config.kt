@@ -4,17 +4,26 @@ enum class Mode { MOCK, VERIFY }
 
 /** スタブの設定。すべて環境変数で上書きできる。 */
 data class StubConfig(
+    /** 全体の既定モード。googleMode / webAuthnMode で個別に上書きできる。 */
     val mode: Mode = Mode.MOCK,
+    /** Google ID トークンの検証モード（M3a で verify 実装済み）。 */
+    val googleMode: Mode = mode,
+    /** WebAuthn の検証モード（verify は M3b で実装予定。現状 501）。 */
+    val webAuthnMode: Mode = mode,
     val port: Int = 8080,
     /** WebAuthn の rpId。assetlinks.json を HTTPS で配信できるドメインにする。 */
-    val rpId: String = "example.com",
+    val rpId: String = "zero-tap-signin-check.web.app",
     val rpName: String = "Zero-tap Stub",
     /** Android アプリのパッケージ名（assetlinks.json 用）。 */
-    val androidPackageName: String = "com.example.zerotap",
-    /** 署名証明書の SHA-256 フィンガープリント（AA:BB:... 形式、カンマ区切りで複数可）。 */
-    val androidCertFingerprints: List<String> = emptyList(),
-    /** Google の Web クライアント ID（ID トークンの aud）。verify モード（M3a で実装）で使う。mock では未使用。 */
+    val androidPackageName: String = "io.github.dekopricot.zerotap",
+    /** 署名証明書の SHA-256 フィンガープリント（AA:BB:... 形式、カンマ区切りで複数可）。既定はリポジトリ同梱の app/debug.keystore。 */
+    val androidCertFingerprints: List<String> = listOf(DEBUG_KEYSTORE_SHA256),
+    /** Google の Web クライアント ID（ID トークンの aud）。google が verify モードのとき必須。 */
     val googleWebClientId: String = "",
+    /** Google の公開鍵（JWKS）。 */
+    val googleJwksUrl: String = "https://www.googleapis.com/oauth2/v3/certs",
+    /** ID トークンの exp / iat の許容誤差。 */
+    val googleClockSkewSeconds: Long = 60,
     /** 未登録の Google ユーザーを自動登録するか（false なら 404 user_not_found）。 */
     val googleAutoSignup: Boolean = true,
     val accessTokenTtlSeconds: Long = 3600,
@@ -26,10 +35,18 @@ data class StubConfig(
     val slowDelayMillis: Long = 3000,
 ) {
     companion object {
+        const val DEBUG_KEYSTORE_SHA256 =
+            "B0:F7:E6:3C:F9:3F:0A:EB:96:AD:C7:7F:9B:A3:F5:53:79:3D:0C:D3:00:C4:2E:C5:59:17:B4:22:3C:72:4C:C7"
+
+        private fun mode(v: String?) = v?.let { Mode.valueOf(it.uppercase()) }
+
         fun fromEnv(env: Map<String, String> = System.getenv()): StubConfig {
             val d = StubConfig()
+            val mode = mode(env["STUB_MODE"]) ?: d.mode
             return StubConfig(
-                mode = env["STUB_MODE"]?.let { Mode.valueOf(it.uppercase()) } ?: d.mode,
+                mode = mode,
+                googleMode = mode(env["GOOGLE_MODE"]) ?: mode,
+                webAuthnMode = mode(env["WEBAUTHN_MODE"]) ?: mode,
                 port = env["PORT"]?.toInt() ?: d.port,
                 rpId = env["RP_ID"] ?: d.rpId,
                 rpName = env["RP_NAME"] ?: d.rpName,
@@ -37,6 +54,8 @@ data class StubConfig(
                 androidCertFingerprints = env["ANDROID_CERT_SHA256"]
                     ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: d.androidCertFingerprints,
                 googleWebClientId = env["GOOGLE_WEB_CLIENT_ID"] ?: d.googleWebClientId,
+                googleJwksUrl = env["GOOGLE_JWKS_URL"] ?: d.googleJwksUrl,
+                googleClockSkewSeconds = env["GOOGLE_CLOCK_SKEW_SECONDS"]?.toLong() ?: d.googleClockSkewSeconds,
                 googleAutoSignup = env["GOOGLE_AUTO_SIGNUP"]?.toBooleanStrictOrNull() ?: d.googleAutoSignup,
                 accessTokenTtlSeconds = env["ACCESS_TOKEN_TTL_SECONDS"]?.toLong() ?: d.accessTokenTtlSeconds,
                 refreshTokenTtlSeconds = env["REFRESH_TOKEN_TTL_SECONDS"]?.toLong() ?: d.refreshTokenTtlSeconds,

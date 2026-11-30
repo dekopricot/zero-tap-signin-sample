@@ -71,8 +71,8 @@
 ### 3.1.1 開発用 HTTPS ドメインがない場合の構成
 - **API サーバはローカルで十分**。実機・エミュレータからは `adb reverse tcp:8080 tcp:8080` で `http://localhost:8080` に繋ぐ（デバッグビルドのみ cleartext 許可）。WebAuthn の検証はサーバ側で rpId のハッシュと origin（`android:apk-key-hash:...`）を照合するだけなので、API の URL と rpId が一致している必要はない。
 - **HTTPS が必要なのは rpId ドメインの `/.well-known/assetlinks.json` だけ**（パスキーで必須。復元キーで必要かは公式に明記がなく M3 で実機確認する）。中身はパッケージ名と証明書フィンガープリントだけで秘密情報はない。候補:
-  1. **GitHub Pages**（推奨）: 公開リポジトリ `dekopricot.github.io` を作り `.well-known/assetlinks.json` だけ置く → rpId = `dekopricot.github.io`。無料・固定ドメイン。（`.well-known` を配信するため `.nojekyll` を置く）
-  2. Firebase Hosting（無料枠、固定ドメイン `*.web.app`）。
+  1. GitHub Pages: ユーザーサイト（`<user>.github.io`）のみ。プロジェクトページ（`<user>.github.io/<repo>/`）はドメイン直下に置けないので不可。
+  2. **Firebase Hosting（採用）**: 無料枠、固定ドメイン `<プロジェクトID>.web.app`。名前を自由に付けられ、OAuth 用の Google Cloud プロジェクトをそのまま使える。
   3. Cloudflare Quick Tunnel 等: 起動ごとにドメインが変わり、作成済みの復元キー／パスキーが使えなくなるので非推奨。
 - **Sign in with Google はドメイン不要**（Google Cloud の OAuth クライアント ID だけ必要）なので、ドメインの用意を待たずに M4 を進められる。
 
@@ -149,9 +149,9 @@
 | M0 | 方針合意 | 本計画のレビュー、§7 の確認事項に回答 | ✅ |
 | M1 | API 契約ドラフト | `api/openapi.yaml` と `docs/BACKEND_REQUIREMENTS.md` | ✅ |
 | M2 | スタブサーバ（mock モード） | 全エンドポイントが動作、シナリオ注入可、テスト通過 | ✅ |
-| M3a | スタブ verify モード: Google ID トークン実検証 | 本物の ID トークンで 200/201、偽造で 401 | |
+| M3a | スタブ verify モード: Google ID トークン実検証 | 本物の ID トークンで 200/201、偽造で 401 | ✅（単体テスト。実トークンでの確認は Google Cloud の OAuth クライアント作成後） |
 | M3b | スタブ verify モード: WebAuthn 実検証＋ assetlinks 配信 | rpId ドメイン確保（§3.1.1）、実機の復元キー／パスキーで検証成功 | |
-| M4 | アプリ: メール＋パスワード、Sign in with Google（自動選択）、セッション管理 | 認可済みアカウントで操作なしサインイン、サインアウトでループしない | |
+| M4 | アプリ: メール＋パスワード、Sign in with Google（自動選択）、セッション管理 | 認可済みアカウントで操作なしサインイン、サインアウトでループしない | 🟡 実装・ビルド・単体テスト済み。実機確認待ち |
 | M5 | アプリ: Restore Credentials | 再インストール／端末移行後に UI なしでサインイン（D2D とクラウド両方確認） | |
 | M6 | アプリ: パスキー（任意） | 作成・1 タップサインイン | |
 | M7 | 異常系・計測 | シナリオ全種で期待画面、KPI ログ送信 | |
@@ -160,6 +160,8 @@
 M3a と M4 はドメイン不要なので先に進められる。M3b・M5・M6 は rpId ドメインの確保が前提。
 
 ## 6. リスク
+
+- チーム共通のデバッグ鍵（`android/app/debug.keystore`）はリポジトリに入っているため公開鍵扱い。開発用の rpId・OAuth クライアントにだけ登録し、本番には登録しない。
 
 - rpId 用の HTTPS ドメインとアプリ署名証明書（デバッグ／リリース／Play App Signing）の assetlinks 登録が開発のボトルネックになりがち → M3 で最優先で確保。
 - バックエンドが WebAuthn 未対応だと復元キーは使えない → Google 自動選択だけ先行リリースする分岐を用意。
@@ -173,9 +175,12 @@ M3a と M4 はドメイン不要なので先に進められる。M3b・M5・M6 �
 4. 開発用 HTTPS ドメイン: 用意できない → §3.1.1 の構成（ローカル API ＋ assetlinks だけ静的ホスティング）。
 5. minSdk: 37。Google Play 開発者サービスなし端末はサポート対象外（フォールバックのみ）と仮定。
 
-### 残る確認事項
-- rpId 用ドメインの確保方法（§3.1.1 の 1〜3 から選択）。
-- 未登録 Google ユーザーの扱い（自動登録か、サインアップ画面へ誘導か）と、同じメールのパスワードユーザーとの連携方針（BACKEND_REQUIREMENTS §3）。
+6. rpId ドメイン: Firebase Hosting（ゼロタップ確認用とわかる名前にするため。GitHub Pages のユーザーサイト案から変更）→ rpId = `zero-tap-signin-check.web.app`（プロジェクト ID 確定後に合わせる）、パッケージ名 `io.github.dekopricot.zerotap`。配信ファイルは `hosting/`。
+7. 未登録 Google ユーザー: 自動登録（201）。同じメールのパスワードユーザーがいる場合は 409 `account_link_required`（連携 UI は後続で検討）。
+
+### 実機確認に必要な準備（ユーザー側）
+- Google Cloud で OAuth クライアントを 2 つ作る: Web アプリケーション（ID をスタブとアプリに設定）、Android（パッケージ名と debug.keystore の SHA-1）。
+- 同じ Google Cloud プロジェクトで Firebase Hosting を有効化し、`hosting/` をデプロイ（M3b / M5 用。手順は hosting/README.md）。
 
 ## 参考
 - Restore Credentials 実装: https://developer.android.com/identity/sign-in/restore-credentials-implementation

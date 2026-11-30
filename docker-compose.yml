@@ -4,8 +4,10 @@ services:
     ports: ["8080:8080"]
     environment:
       STUB_MODE: mock
-      RP_ID: example.com
-      ANDROID_PACKAGE_NAME: com.example.zerotap
-      # ANDROID_CERT_SHA256: "AA:BB:..."   # 署名証明書の SHA-256（カンマ区切りで複数）
+      # Google の ID トークンだけ実検証する場合（M3a）:
+      # GOOGLE_MODE: verify
       # GOOGLE_WEB_CLIENT_ID: "xxxx.apps.googleusercontent.com"
+      RP_ID: zero-tap-signin-check.web.app
+      ANDROID_PACKAGE_NAME: io.github.dekopricot.zerotap
+      # ANDROID_CERT_SHA256: 既定は android/app/debug.keystore の SHA-256
       GOOGLE_AUTO_SIGNUP: "true"

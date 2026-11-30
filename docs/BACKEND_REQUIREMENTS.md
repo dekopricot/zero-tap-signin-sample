@@ -23,10 +23,13 @@ API の形は [api/openapi.yaml](../api/openapi.yaml)。ここでは契約だけ
 - サインアウト時は、その端末（`deviceId`）の復元キーをサーバ側でも失効させる。パスワード変更などで全セッションを失効させる場合は、復元キーも失効させるかどうかを決めておく（推奨: 失効させる）。
 
 ## 3. Sign in with Google
-- ID トークンを検証する: 署名（Google の JWKS）、`aud` = **Web アプリケーション用 OAuth クライアント ID**、`iss` = `accounts.google.com` / `https://accounts.google.com`、`exp`、アプリが渡した `nonce`。
+- ID トークンを検証する: 署名（Google の JWKS）、`aud` = **Web アプリケーション用 OAuth クライアント ID**、`iss` = `accounts.google.com` / `https://accounts.google.com`、`exp`、`nonce`。
+- **nonce はサーバが発行して使い捨てにする**（`/v1/auth/google/nonce`）。アプリが生成した nonce をそのまま比較するだけでは、盗まれた ID トークンの再送を防げない（nonce はトークン自体に入っているため）。
+- Google の公開鍵（JWKS）が取れないときは 401 ではなく 503 を返す（アプリが資格情報を消さないように）。
 - ユーザーは `sub` で特定する（メールアドレスは変わりうる）。
 - 既存のメール＋パスワードユーザーと同じメールの Google アカウントが来たら、勝手に統合せず **409 `account_link_required`** を返す（またはメール確認済みなら連携する、どちらにするかを決めて共有してほしい）。
-- 未登録ユーザーの扱い（自動登録 201 か、404 `user_not_found` でサインアップ画面へ誘導か）を決めて共有してほしい。
+- 未登録ユーザーは**自動登録して 201** を返す（2026-11-30 決定）。
+- `email_verified` が true でない ID トークンは拒否する（未確認メールでの乗っ取り防止）。
 
 ## 4. パスキー（任意）
 - rpId のドメインで `https://<rpId>/.well-known/assetlinks.json` を配信し、アプリのパッケージ名と署名証明書 SHA-256（デバッグ、リリース、Play App Signing の各証明書）を登録する。`delegate_permission/common.get_login_creds` を含める。

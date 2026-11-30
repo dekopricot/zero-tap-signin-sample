@@ -73,6 +73,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/RegistrationOptionsResponse' }
         '401': { $ref: '#/components/responses/Error' }
+        '503': { description: challenge の発行数が上限（code=server_busy）。時間をおいて再試行, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '400': { $ref: '#/components/responses/Error' }
   /v1/webauthn/registration/verify:
     post:
@@ -109,6 +110,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AuthenticationOptionsResponse' }
+        '503': { description: challenge の発行数が上限（code=server_busy）。時間をおいて再試行, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '400': { $ref: '#/components/responses/Error' }
   /v1/webauthn/authentication/verify:
     post:
@@ -126,13 +128,34 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '404': { description: 未登録または失効済みのクレデンシャル（code=unknown_credential）。アプリはローカルの復元キーを削除する, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
+  /v1/auth/google/nonce:
+    post:
+      tags: [google]
+      parameters: [ { $ref: '#/components/parameters/StubScenario' } ]
+      summary: Google サインイン用の nonce を発行（使い捨て、有効期限 5 分）
+      description: アプリはこの nonce を GetGoogleIdOption / GetSignInWithGoogleOption の setNonce に渡し、/v1/auth/google にも同じ値を送る。
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [nonce, expiresIn]
+                properties:
+                  nonce: { type: string }
+                  expiresIn: { type: integer }
+        '503': { description: 発行数が上限（code=server_busy）。時間をおいて再試行, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
   /v1/auth/google:
     post:
       tags: [google]
       parameters: [ { $ref: '#/components/parameters/StubScenario' } ]
       summary: Google ID トークンでサインイン／登録
       description: |
-        ID トークンを検証（署名, aud=Web クライアント ID, iss, exp, nonce）し `sub` でユーザーを特定する。
+        ID トークンを検証（署名, aud=Web クライアント ID, iss, exp, email_verified）し `sub` でユーザーを特定する。
+        `nonce` は /v1/auth/google/nonce で発行した値で必須。ID トークンの nonce クレームと一致することを確認し、検証に成功した時点で消費する（使い捨て）。
+        503 などの一時的な失敗では消費しないので、同じ idToken / nonce で再試行できる。
+        Google の公開鍵が取得できない場合は 503 jwks_unavailable。
         未登録ユーザーの扱いはサーバ設定で切替: 自動登録して 201、または 404 user_not_found。
         同じメールのパスワードユーザーが既にいる場合は 409 account_link_required。
       requestBody:
@@ -260,8 +283,8 @@ components:
               type: string
               description: |
                 invalid_request, invalid_credentials, email_taken, unauthorized, session_expired,
-                unknown_credential, credential_conflict, verification_failed, invalid_id_token, user_not_found,
-                account_link_required, not_implemented, server_error
+                unknown_credential, credential_conflict, verification_failed, invalid_id_token, invalid_nonce, jwks_unavailable, user_not_found,
+                account_link_required, not_implemented, server_busy, server_error
             message: { type: string }
     User:
       type: object
@@ -379,6 +402,7 @@ components:
           description: RestoreCredential.authenticationResponseJson / PublicKeyCredential.authenticationResponseJson（文字列のまま）
     GoogleSignInRequest:
       type: object
+      description: nonce は本番・スタブ verify モードでは必須。スタブ mock モードでは省略可（mock:<email> トークン用）
       required: [idToken, deviceId]
       properties:
         idToken: { type: string }

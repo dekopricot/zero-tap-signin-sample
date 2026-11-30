@@ -87,13 +87,30 @@ class Store(private val config: StubConfig) {
     fun findByUserHandle(handle: String) = users.values.firstOrNull { it.userHandle == handle }
     fun checkPassword(u: User, password: String) = u.passwordHash == hash(password)
 
+    @Volatile private var lastChallengePurge = Instant.EPOCH
+
     fun newChallenge(userId: String?, purpose: String): Challenge {
         val now = Instant.now()
-        challenges.values.removeIf { !it.expiresAt.isAfter(now) }
-        val c = Challenge(B64.random(), userId, purpose, Instant.now().plusSeconds(config.challengeTtlSeconds))
+        // 期限切れの掃除は 30 秒に 1 回。未認証で発行できるので上限も設け、超えたら発行を断る。
+        if (lastChallengePurge.plusSeconds(30).isBefore(now)) {
+            lastChallengePurge = now
+            challenges.values.removeIf { !it.expiresAt.isAfter(now) }
+        }
+        // 未認証で発行できる Google nonce と WebAuthn の challenge は上限を分ける（片方を溢れさせても、もう片方は使える）
+        val isNonce = purpose == GOOGLE_NONCE
+        fun count() = challenges.values.count { (it.purpose == GOOGLE_NONCE) == isNonce }
+        if (count() >= MAX_CHALLENGES) {
+            challenges.values.removeIf { !it.expiresAt.isAfter(now) }
+            if (count() >= MAX_CHALLENGES) throw ApiException(503, "server_busy", "challenge の発行数が上限です。時間をおいて再試行してください")
+        }
+        val c = Challenge(B64.random(), userId, purpose, now.plusSeconds(config.challengeTtlSeconds))
         challenges[c.value] = c
         return c
     }
+
+    /** 消費せずに有効か確認する（検証が一時的な理由で失敗したとき再試行できるように）。 */
+    fun peekChallenge(value: String, purpose: String): Challenge? =
+        challenges[value]?.takeIf { it.purpose == purpose && it.expiresAt.isAfter(Instant.now()) }
 
     /** 使い捨て。期限切れ・目的違いは null。 */
     fun consumeChallenge(value: String, purpose: String): Challenge? {
@@ -191,6 +208,9 @@ class Store(private val config: StubConfig) {
     private fun StoredCredential.isActive() = expiresAt.let { it == null || it.isAfter(Instant.now()) }
 
     companion object {
+        /** 種類（Google nonce / それ以外）ごとの上限。スタブなのでクライアント単位の制限はしない。 */
+        const val MAX_CHALLENGES = 10_000
+        const val GOOGLE_NONCE = "google-nonce"
         const val SEED_EMAIL = "demo@example.com"
         const val SEED_PASSWORD = "password"
         private fun hash(p: String) = B64.encode(MessageDigest.getInstance("SHA-256").digest(p.toByteArray()))

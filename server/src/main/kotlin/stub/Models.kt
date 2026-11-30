@@ -43,6 +43,7 @@ data class SessionResponse(
 @Serializable data class PasswordSignupRequest(val email: String, val password: String, val deviceId: String, val displayName: String? = null)
 @Serializable data class PasswordLoginRequest(val email: String, val password: String, val deviceId: String)
 @Serializable data class RefreshRequest(val refreshToken: String)
+@Serializable data class GoogleNonceResponse(val nonce: String, val expiresIn: Long)
 @Serializable data class GoogleSignInRequest(val idToken: String, val deviceId: String, val nonce: String? = null)
 @Serializable data class PushTokenRequest(val deviceId: String, val token: String)
 

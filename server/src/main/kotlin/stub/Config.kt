@@ -18,8 +18,8 @@ data class StubConfig(
     val androidPackageName: String = "io.github.dekopricot.zerotap",
     /** 署名証明書の SHA-256 フィンガープリント（AA:BB:... 形式、カンマ区切りで複数可）。既定はリポジトリ同梱の app/debug.keystore。 */
     val androidCertFingerprints: List<String> = listOf(DEBUG_KEYSTORE_SHA256),
-    /** Google の Web クライアント ID（ID トークンの aud）。google が verify モードのとき必須。 */
-    val googleWebClientId: String = DEV_GOOGLE_WEB_CLIENT_ID,
+    /** Google の Web クライアント ID（ID トークンの aud）。google が verify モードのとき必須（環境変数 GOOGLE_WEB_CLIENT_ID で渡す）。 */
+    val googleWebClientId: String = "",
     /** Google の公開鍵（JWKS）。 */
     val googleJwksUrl: String = "https://www.googleapis.com/oauth2/v3/certs",
     /** ID トークンの exp / iat の許容誤差。 */
@@ -35,9 +35,6 @@ data class StubConfig(
     val slowDelayMillis: Long = 3000,
 ) {
     companion object {
-        /** 開発用 OAuth クライアント（Web）。Android 側は同じプロジェクトの Android クライアント（debug.keystore の SHA-1）。 */
-        const val DEV_GOOGLE_WEB_CLIENT_ID = "YOUR_WEB_CLIENT_ID.apps.googleusercontent.com"
-
         const val DEBUG_KEYSTORE_SHA256 =
             "B0:F7:E6:3C:F9:3F:0A:EB:96:AD:C7:7F:9B:A3:F5:53:79:3D:0C:D3:00:C4:2E:C5:59:17:B4:22:3C:72:4C:C7"
 

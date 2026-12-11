@@ -38,7 +38,7 @@ docker compose up --build
 | `RP_ID` / `RP_NAME` | `zero-tap-signin-check.web.app` / `Zero-tap Stub` | WebAuthn の rpId |
 | `ANDROID_PACKAGE_NAME` | `io.github.dekopricot.zerotap` | assetlinks.json 用 |
 | `ANDROID_CERT_SHA256` | `android/app/debug.keystore` の値 | 署名証明書 SHA-256（`AA:BB:...`、カンマ区切り） |
-| `GOOGLE_WEB_CLIENT_ID` | 開発用 Web クライアント ID | ID トークンの `aud` |
+| `GOOGLE_WEB_CLIENT_ID` | （なし。verify モードでは必須） | 自分の OAuth Web クライアント ID（ID トークンの `aud`） |
 | `GOOGLE_AUTO_SIGNUP` | `true` | 未登録 Google ユーザーを自動登録するか（`false` で 404 `user_not_found`） |
 | `ACCESS_TOKEN_TTL_SECONDS` | `3600` | |
 | `REFRESH_TOKEN_TTL_SECONDS` | `2592000`（30 日） | |
@@ -80,11 +80,11 @@ docker compose up --build
 
   - SHA-1: `B4:ED:29:47:B1:88:AC:A9:01:0A:F8:3D:30:0E:C7:FC:4A:B0:4B:5A`（Google Cloud の Android OAuth クライアントに登録）
   - SHA-256: `B0:F7:E6:3C:F9:3F:0A:EB:96:AD:C7:7F:9B:A3:F5:53:79:3D:0C:D3:00:C4:2E:C5:59:17:B4:22:3C:72:4C:C7`（assetlinks.json）
-- Google の Web クライアント ID は `android/gradle.properties` に開発用の値が入っている（`local.properties` で上書き可）。空にすると「Google でログイン（mock）」になり、スタブの mock モードで動く。
+- Google の Web クライアント ID は自分の OAuth クライアントの値を `android/local.properties`（Git 管理外）に `GOOGLE_WEB_CLIENT_ID=xxxx.apps.googleusercontent.com` と書く。未設定だと「Google でログイン（mock）」になり、スタブの mock モードで動く。
 - デバッグビルドにはスタブの異常系シナリオを選ぶメニューがある。
 
 ```sh
-cd server && STUB_MODE=verify ./gradlew run
+cd server && STUB_MODE=verify GOOGLE_WEB_CLIENT_ID=xxxx.apps.googleusercontent.com ./gradlew run
 adb reverse tcp:8080 tcp:8080
 cd android && ./gradlew :app:installDebug
 ./gradlew :app:testDebugUnitTest   # 単体テスト

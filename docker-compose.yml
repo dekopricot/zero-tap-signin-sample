@@ -3,9 +3,10 @@ services:
     build: ./server
     ports: ["8080:8080"]
     environment:
-      # Google の ID トークンも WebAuthn（復元キー・パスキー）も実検証する。Web クライアント ID は開発用の既定値を使う。
+      # Google の ID トークンも WebAuthn（復元キー・パスキー）も実検証する。
+      # Web クライアント ID は `GOOGLE_WEB_CLIENT_ID=xxxx.apps.googleusercontent.com docker compose up` のように渡す。
       STUB_MODE: verify
-      # GOOGLE_WEB_CLIENT_ID: "xxxx.apps.googleusercontent.com"
+      GOOGLE_WEB_CLIENT_ID: ${GOOGLE_WEB_CLIENT_ID:?GOOGLE_WEB_CLIENT_ID を設定してください}
       RP_ID: zero-tap-signin-check.web.app
       ANDROID_PACKAGE_NAME: io.github.dekopricot.zerotap
       # ANDROID_CERT_SHA256: 既定は android/app/debug.keystore の SHA-256

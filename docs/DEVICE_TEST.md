@@ -3,8 +3,8 @@
 ## 前提
 - Android 10（API 29）以上の実機またはエミュレータ（**Google Play** 入りのイメージ）。Google アカウントでログイン済み。古い OS の確認は Android 10 と 13（Play 開発者サービス経由）、新しい OS は 14 以上（OS の Credential Manager）の両方で行うのが望ましい。
 - Google Play 開発者サービスの無いイメージ（AOSP）で起動すると、復元キー・自動選択・Google ボタンは使えず、メール＋パスワードだけで動くこと（クラッシュしないこと）も確認する。
-- Google Cloud の OAuth クライアント（開発用）が作成済み:
-  - Web: `YOUR_WEB_CLIENT_ID.apps.googleusercontent.com`（スタブとアプリの既定値に設定済み）
+- Google Cloud の OAuth クライアント（開発用）を自分のプロジェクトに作成済み:
+  - Web: 作成したクライアント ID を、アプリは `android/local.properties`（Git 管理外）の `GOOGLE_WEB_CLIENT_ID=`、スタブは環境変数 `GOOGLE_WEB_CLIENT_ID` に設定する（同じ値にする）
   - Android: パッケージ `io.github.dekopricot.zerotap`、SHA-1 `B4:ED:29:47:B1:88:AC:A9:01:0A:F8:3D:30:0E:C7:FC:4A:B0:4B:5A`
 - rpId `zero-tap-signin-check.web.app` の `/.well-known/assetlinks.json` がデプロイ済み（復元キー・パスキーに必要。debug.keystore の署名で入れたアプリだけが使える）。
 - 端末に画面ロックを設定しておく（無いと復元キーがクラウドバックアップされず、端末間転送だけになる）。
@@ -14,7 +14,8 @@
 
 ```sh
 # 1. スタブ（Google の ID トークンも WebAuthn の署名も実検証）
-cd server && STUB_MODE=verify ./gradlew run        # または docker compose up --build
+cd server && STUB_MODE=verify GOOGLE_WEB_CLIENT_ID=xxxx.apps.googleusercontent.com ./gradlew run
+# または GOOGLE_WEB_CLIENT_ID=xxxx.apps.googleusercontent.com docker compose up --build
 
 # 2. 端末からスタブへ
 adb reverse tcp:8080 tcp:8080
